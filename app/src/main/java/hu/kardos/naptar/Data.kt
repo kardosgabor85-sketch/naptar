@@ -1,0 +1,200 @@
+package hu.kardos.naptar
+
+import android.Manifest
+import android.content.ContentUris
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.provider.CalendarContract
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+
+object Hu {
+    val months = arrayOf(
+        "január", "február", "március", "április", "május", "június",
+        "július", "augusztus", "szeptember", "október", "november", "december"
+    )
+    val daysShort = arrayOf("H", "K", "Sze", "Cs", "P", "Szo", "V")
+    val daysUpper = arrayOf("H", "K", "SZE", "CS", "P", "SZO", "V")
+    val daysLong = arrayOf("hétfő", "kedd", "szerda", "csütörtök", "péntek", "szombat", "vasárnap")
+}
+
+data class Cal(val id: Long, val name: String, val color: Int, val account: String)
+
+data class Ev(
+    val id: Long,
+    val title: String,
+    val begin: Long,
+    val end: Long,
+    val allDay: Boolean,
+    val color: Int,
+    val calId: Long,
+    val startDate: LocalDate,
+    val endDate: LocalDate,          // utolsó nap, amelyre esik (inkluzív)
+    val startTime: LocalDateTime,
+    val endTime: LocalDateTime
+)
+
+object Prefs {
+    private fun sp(c: Context) = c.getSharedPreferences("naptar", Context.MODE_PRIVATE)
+
+    fun hidden(c: Context): Set<Long> =
+        (sp(c).getStringSet("hidden", emptySet()) ?: emptySet()).mapNotNull { it.toLongOrNull() }.toSet()
+
+    fun setHidden(c: Context, s: Set<Long>) {
+        sp(c).edit().putStringSet("hidden", s.map { it.toString() }.toSet()).apply()
+    }
+
+    fun startHour(c: Context) = sp(c).getInt("startHour", 8)
+    fun endHour(c: Context) = sp(c).getInt("endHour", 22)
+    fun bgAlpha(c: Context) = sp(c).getInt("bgAlpha", 0)
+
+    fun save(c: Context, start: Int, end: Int, alpha: Int) {
+        sp(c).edit().putInt("startHour", start).putInt("endHour", end).putInt("bgAlpha", alpha).apply()
+    }
+
+    fun weekOffset(c: Context, id: Int) = sp(c).getInt("wo_$id", 0)
+    fun setWeekOffset(c: Context, id: Int, v: Int) {
+        sp(c).edit().putInt("wo_$id", v).apply()
+    }
+}
+
+object CalendarRepo {
+
+    fun hasPermission(c: Context) =
+        c.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
+
+    fun calendars(c: Context): List<Cal> {
+        if (!hasPermission(c)) return emptyList()
+        val list = mutableListOf<Cal>()
+        val proj = arrayOf(
+            CalendarContract.Calendars._ID,
+            CalendarContract.Calendars.CALENDAR_DISPLAY_NAME,
+            CalendarContract.Calendars.CALENDAR_COLOR,
+            CalendarContract.Calendars.ACCOUNT_NAME
+        )
+        try {
+            c.contentResolver.query(
+                CalendarContract.Calendars.CONTENT_URI, proj, null, null,
+                CalendarContract.Calendars._ID
+            )?.use { cur ->
+                while (cur.moveToNext()) {
+                    list += Cal(
+                        cur.getLong(0),
+                        cur.getString(1) ?: "",
+                        opaque(cur.getInt(2)),
+                        cur.getString(3) ?: ""
+                    )
+                }
+            }
+        } catch (e: Exception) {
+        }
+        return list
+    }
+
+    /** Események a [from, toExclusive) napokra, a rejtett naptárak nélkül. */
+    fun events(c: Context, from: LocalDate, toExclusive: LocalDate): List<Ev> {
+        if (!hasPermission(c)) return emptyList()
+        val zone = ZoneId.systemDefault()
+        val begin = from.minusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = toExclusive.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val builder = CalendarContract.Instances.CONTENT_URI.buildUpon()
+        ContentUris.appendId(builder, begin)
+        ContentUris.appendId(builder, end)
+        val proj = arrayOf(
+            CalendarContract.Instances.EVENT_ID,
+            CalendarContract.Instances.TITLE,
+            CalendarContract.Instances.BEGIN,
+            CalendarContract.Instances.END,
+            CalendarContract.Instances.ALL_DAY,
+            CalendarContract.Instances.DISPLAY_COLOR,
+            CalendarContract.Instances.CALENDAR_ID
+        )
+        val hidden = Prefs.hidden(c)
+        val out = mutableListOf<Ev>()
+        try {
+            c.contentResolver.query(builder.build(), proj, null, null, null)?.use { cur ->
+                while (cur.moveToNext()) {
+                    val calId = cur.getLong(6)
+                    if (calId in hidden) continue
+                    val b = cur.getLong(2)
+                    var e = cur.getLong(3)
+                    if (e < b) e = b
+                    val allDay = cur.getInt(4) != 0
+                    val sd: LocalDate
+                    var ed: LocalDate
+                    val st: LocalDateTime
+                    val et: LocalDateTime
+                    if (allDay) {
+                        sd = Instant.ofEpochMilli(b).atZone(ZoneOffset.UTC).toLocalDate()
+                        ed = Instant.ofEpochMilli(e).atZone(ZoneOffset.UTC).toLocalDate().minusDays(1)
+                        if (ed.isBefore(sd)) ed = sd
+                        st = sd.atStartOfDay()
+                        et = ed.plusDays(1).atStartOfDay()
+                    } else {
+                        st = Instant.ofEpochMilli(b).atZone(zone).toLocalDateTime()
+                        et = Instant.ofEpochMilli(e).atZone(zone).toLocalDateTime()
+                        sd = st.toLocalDate()
+                        ed = if (et.toLocalTime() == LocalTime.MIDNIGHT && et.toLocalDate().isAfter(sd))
+                            et.toLocalDate().minusDays(1) else et.toLocalDate()
+                    }
+                    if (ed.isBefore(from) || !sd.isBefore(toExclusive)) continue
+                    out += Ev(
+                        cur.getLong(0),
+                        cur.getString(1)?.takeIf { it.isNotBlank() } ?: "(nincs cím)",
+                        b, e, allDay, opaque(cur.getInt(5)), calId, sd, ed, st, et
+                    )
+                }
+            }
+        } catch (e: Exception) {
+        }
+        out.sortWith(compareBy<Ev>({ !it.allDay }, { it.startTime }, { it.title }))
+        return out
+    }
+
+    fun viewEventIntent(ev: Ev): Intent =
+        Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, ev.id))
+            .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, ev.begin)
+            .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, ev.end)
+
+    fun insertIntent(date: LocalDate?): Intent {
+        val i = Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI)
+        if (date != null) {
+            val b = date.atTime(9, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            i.putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, b)
+            i.putExtra(CalendarContract.EXTRA_EVENT_END_TIME, b + 3600_000L)
+        }
+        return i
+    }
+}
+
+object Colors {
+    fun luminance(c: Int): Double {
+        fun ch(v: Int): Double {
+            val s = v / 255.0
+            return if (s <= 0.03928) s / 12.92 else Math.pow((s + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * ch(Color.red(c)) + 0.7152 * ch(Color.green(c)) + 0.0722 * ch(Color.blue(c))
+    }
+
+    /** Szöveg színe egy színes háttéren. */
+    fun onColor(c: Int): Int = if (luminance(c) > 0.35) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+
+    /** Sötét háttéren olvasható változat (színes szöveghez). */
+    fun readable(c: Int): Int {
+        if (luminance(c) >= 0.12) return c
+        val f = 0.45f
+        return Color.rgb(
+            (Color.red(c) + (255 - Color.red(c)) * f).toInt(),
+            (Color.green(c) + (255 - Color.green(c)) * f).toInt(),
+            (Color.blue(c) + (255 - Color.blue(c)) * f).toInt()
+        )
+    }
+}
+
+fun opaque(c: Int): Int = c or 0xFF000000.toInt()
