@@ -24,7 +24,7 @@ object Hu {
     val daysLong = arrayOf("hétfő", "kedd", "szerda", "csütörtök", "péntek", "szombat", "vasárnap")
 }
 
-data class Cal(val id: Long, val name: String, val color: Int, val account: String)
+data class Cal(val id: Long, val name: String, val color: Int, val account: String, val accountType: String, val baseColor: Int)
 
 data class Ev(
     val id: Long,
@@ -58,6 +58,24 @@ object Prefs {
         sp(c).edit().putInt("startHour", start).putInt("endHour", end).putInt("bgAlpha", alpha).apply()
     }
 
+    fun calColor(c: Context, id: Long): Int? =
+        if (sp(c).contains("cc_$id")) sp(c).getInt("cc_$id", 0) else null
+
+    fun setCalColor(c: Context, id: Long, color: Int?) {
+        val e = sp(c).edit()
+        if (color == null) e.remove("cc_$id") else e.putInt("cc_$id", color)
+        e.apply()
+    }
+
+    fun evColor(c: Context, eventId: Long): Int? =
+        if (sp(c).contains("ec_$eventId")) sp(c).getInt("ec_$eventId", 0) else null
+
+    fun setEvColor(c: Context, eventId: Long, color: Int?) {
+        val e = sp(c).edit()
+        if (color == null) e.remove("ec_$eventId") else e.putInt("ec_$eventId", color)
+        e.apply()
+    }
+
     fun weekOffset(c: Context, id: Int) = sp(c).getInt("wo_$id", 0)
     fun setWeekOffset(c: Context, id: Int, v: Int) {
         sp(c).edit().putInt("wo_$id", v).apply()
@@ -76,7 +94,8 @@ object CalendarRepo {
             CalendarContract.Calendars._ID,
             CalendarContract.Calendars.CALENDAR_DISPLAY_NAME,
             CalendarContract.Calendars.CALENDAR_COLOR,
-            CalendarContract.Calendars.ACCOUNT_NAME
+            CalendarContract.Calendars.ACCOUNT_NAME,
+            CalendarContract.Calendars.ACCOUNT_TYPE
         )
         try {
             c.contentResolver.query(
@@ -84,11 +103,15 @@ object CalendarRepo {
                 CalendarContract.Calendars._ID
             )?.use { cur ->
                 while (cur.moveToNext()) {
+                    val id = cur.getLong(0)
+                    val base = opaque(cur.getInt(2))
                     list += Cal(
-                        cur.getLong(0),
+                        id,
                         cur.getString(1) ?: "",
-                        opaque(cur.getInt(2)),
-                        cur.getString(3) ?: ""
+                        Prefs.calColor(c, id) ?: base,
+                        cur.getString(3) ?: "",
+                        cur.getString(4) ?: "",
+                        base
                     )
                 }
             }
@@ -113,12 +136,22 @@ object CalendarRepo {
             CalendarContract.Instances.END,
             CalendarContract.Instances.ALL_DAY,
             CalendarContract.Instances.DISPLAY_COLOR,
-            CalendarContract.Instances.CALENDAR_ID
+            CalendarContract.Instances.CALENDAR_ID,
+            CalendarContract.Instances.EVENT_COLOR,
+            CalendarContract.Instances.EVENT_COLOR_KEY
         )
         val hidden = Prefs.hidden(c)
+        val cals = calendars(c).associateBy { it.id }
+        val keyColors = eventColorKeys(c)
         val out = mutableListOf<Ev>()
         try {
-            c.contentResolver.query(builder.build(), proj, null, null, null)?.use { cur ->
+            val cursor = try {
+                c.contentResolver.query(builder.build(), proj, null, null, null)
+            } catch (e: Exception) {
+                c.contentResolver.query(builder.build(), proj.copyOf(7).requireNoNulls(), null, null, null)
+            }
+            cursor?.use { cur ->
+                val extCols = cur.columnCount >= 9
                 while (cur.moveToNext()) {
                     val calId = cur.getLong(6)
                     if (calId in hidden) continue
@@ -144,10 +177,21 @@ object CalendarRepo {
                             et.toLocalDate().minusDays(1) else et.toLocalDate()
                     }
                     if (ed.isBefore(from) || !sd.isBefore(toExclusive)) continue
+                    val evId = cur.getLong(0)
+                    val cal = cals[calId]
+                    // szín: saját beállítás > esemény színe > színkulcs > naptár (felülírt) színe > megjelenítési szín
+                    var evOwn: Int? = null
+                    if (extCols) {
+                        if (!cur.isNull(7) && cur.getInt(7) != 0) evOwn = opaque(cur.getInt(7))
+                        if (evOwn == null && !cur.isNull(8) && cal != null) {
+                            evOwn = keyColors[cal.account + "|" + cal.accountType + "|" + cur.getString(8)]
+                        }
+                    }
+                    val color = Prefs.evColor(c, evId) ?: evOwn ?: cal?.color ?: opaque(cur.getInt(5))
                     out += Ev(
-                        cur.getLong(0),
+                        evId,
                         cur.getString(1)?.takeIf { it.isNotBlank() } ?: "(nincs cím)",
-                        b, e, allDay, opaque(cur.getInt(5)), calId, sd, ed, st, et
+                        b, e, allDay, color, calId, sd, ed, st, et
                     )
                 }
             }
@@ -155,6 +199,30 @@ object CalendarRepo {
         }
         out.sortWith(compareBy<Ev>({ !it.allDay }, { it.startTime }, { it.title }))
         return out
+    }
+
+    private fun eventColorKeys(c: Context): Map<String, Int> {
+        val map = HashMap<String, Int>()
+        try {
+            c.contentResolver.query(
+                CalendarContract.Colors.CONTENT_URI,
+                arrayOf(
+                    CalendarContract.Colors.ACCOUNT_NAME,
+                    CalendarContract.Colors.ACCOUNT_TYPE,
+                    CalendarContract.Colors.COLOR_KEY,
+                    CalendarContract.Colors.COLOR
+                ),
+                CalendarContract.Colors.COLOR_TYPE + "=" + CalendarContract.Colors.TYPE_EVENT,
+                null, null
+            )?.use { cur ->
+                while (cur.moveToNext()) {
+                    map[(cur.getString(0) ?: "") + "|" + (cur.getString(1) ?: "") + "|" + (cur.getString(2) ?: "")] =
+                        opaque(cur.getInt(3))
+                }
+            }
+        } catch (e: Exception) {
+        }
+        return map
     }
 
     fun viewEventIntent(ev: Ev): Intent =
@@ -195,6 +263,15 @@ object Colors {
             (Color.blue(c) + (255 - Color.blue(c)) * f).toInt()
         )
     }
+}
+
+object Palette {
+    val colors = intArrayOf(
+        0xFF1E5AA8.toInt(), 0xFF4A90E2.toInt(), 0xFF039BE5.toInt(), 0xFF3F51B5.toInt(),
+        0xFF8E24AA.toInt(), 0xFFAD1FB0.toInt(), 0xFFC2185B.toInt(), 0xFFD50000.toInt(),
+        0xFFE67C73.toInt(), 0xFFF4511E.toInt(), 0xFFF09A36.toInt(), 0xFFF6BF26.toInt(),
+        0xFFF5E58A.toInt(), 0xFF33B679.toInt(), 0xFF0B8043.toInt(), 0xFF616161.toInt()
+    )
 }
 
 fun opaque(c: Int): Int = c or 0xFF000000.toInt()

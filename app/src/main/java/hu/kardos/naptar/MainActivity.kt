@@ -190,7 +190,11 @@ class MainActivity : Activity() {
                     WeekWidgetProvider.updateAll(this@MainActivity)
                 }
                 setOnLongClickListener {
-                    Toast.makeText(this@MainActivity, "${cal.name}\n${cal.account}", Toast.LENGTH_SHORT).show()
+                    pickColor("${cal.name} színe", cal.baseColor) { color ->
+                        Prefs.setCalColor(this@MainActivity, cal.id, color)
+                        reload()
+                        WeekWidgetProvider.updateAll(this@MainActivity)
+                    }
                     true
                 }
             }
@@ -260,7 +264,52 @@ class MainActivity : Activity() {
         }
         b.setPositiveButton("Új esemény") { _, _ -> openSafe(CalendarRepo.insertIntent(day)) }
         b.setNegativeButton("Bezár", null)
-        b.show()
+        val dlg = b.create()
+        dlg.show()
+        dlg.listView?.setOnItemLongClickListener { _, _, pos, _ ->
+            val ev = list[pos]
+            dlg.dismiss()
+            pickColor("„${ev.title}” színe", null) { color ->
+                Prefs.setEvColor(this, ev.id, color)
+                reload()
+                WeekWidgetProvider.updateAll(this)
+            }
+            true
+        }
+        if (list.isNotEmpty()) {
+            Toast.makeText(this, "Tipp: hosszan nyomva színt adhatsz az eseménynek", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** Színválasztó: 16 szín + "Alapértelmezett" (null). */
+    private fun pickColor(title: String, base: Int?, onPick: (Int?) -> Unit) {
+        val grid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(4))
+        }
+        var dlg: AlertDialog? = null
+        val perRow = 4
+        for (r in 0 until Palette.colors.size / perRow) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (k in 0 until perRow) {
+                val col = Palette.colors[r * perRow + k]
+                row.addView(View(this).apply {
+                    background = GradientDrawable().apply {
+                        setColor(col)
+                        cornerRadius = 6f * d
+                    }
+                    setOnClickListener { onPick(col); dlg?.dismiss() }
+                }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { setMargins(dp(5), dp(5), dp(5), dp(5)) })
+            }
+            grid.addView(row)
+        }
+        dlg = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(title)
+            .setView(grid)
+            .setNeutralButton("Alapértelmezett") { _, _ -> onPick(null) }
+            .setNegativeButton("Mégse", null)
+            .create()
+        dlg.show()
     }
 
     private fun openSafe(i: Intent) {
