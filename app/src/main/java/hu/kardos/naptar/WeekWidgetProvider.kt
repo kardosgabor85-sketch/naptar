@@ -122,7 +122,7 @@ class WeekWidgetProvider : AppWidgetProvider() {
             rv.setOnClickPendingIntent(
                 R.id.btn_add,
                 PendingIntent.getActivity(
-                    ctx, id * 100 + 50, CalendarRepo.insertIntent(null),
+                    ctx, id * 100 + 50, EventEditActivity.newIntent(ctx, null),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
             )

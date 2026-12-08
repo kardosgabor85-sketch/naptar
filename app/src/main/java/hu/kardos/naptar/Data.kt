@@ -76,6 +76,11 @@ object Prefs {
         e.apply()
     }
 
+    fun lastCal(c: Context) = sp(c).getLong("lastCal", -1L)
+    fun setLastCal(c: Context, id: Long) {
+        sp(c).edit().putLong("lastCal", id).apply()
+    }
+
     fun weekOffset(c: Context, id: Int) = sp(c).getInt("wo_$id", 0)
     fun setWeekOffset(c: Context, id: Int, v: Int) {
         sp(c).edit().putInt("wo_$id", v).apply()
@@ -266,6 +271,16 @@ object Colors {
 }
 
 object Palette {
+    /** A Business Calendar "bővített színpalettájához" hasonló színek. */
+    val extended = intArrayOf(
+        0xFFFFFFF0.toInt(), 0xFFF5F0E1.toInt(), 0xFFF6DEBF.toInt(), 0xFFD9BBA0.toInt(), 0xFFB9A693.toInt(), 0xFFC6C6C6.toInt(),
+        0xFF8C8C8C.toInt(), 0xFF424242.toInt(), 0xFFD6E6FB.toInt(), 0xFF74AEF0.toInt(), 0xFF6889F2.toInt(), 0xFF418BEE.toInt(),
+        0xFF2F6BEF.toInt(), 0xFF22539B.toInt(), 0xFFB9DAD8.toInt(), 0xFF8EC1BF.toInt(), 0xFF4D9B97.toInt(), 0xFF2E5B5A.toInt(),
+        0xFFB2D3B8.toInt(), 0xFF6BA674.toInt(), 0xFF438A58.toInt(), 0xFF2A5E2A.toInt(), 0xFFF9E75A.toInt(), 0xFFF2BB50.toInt(),
+        0xFFEF973B.toInt(), 0xFFD8642D.toInt(), 0xFFD5432A.toInt(), 0xFFA73622.toInt(), 0xFF691F12.toInt(), 0xFFFCF0F9.toInt(),
+        0xFFF6D6F9.toInt(), 0xFFCCADC6.toInt(), 0xFFEE92F1.toInt(), 0xFF9C27A8.toInt(), 0xFF861F6E.toInt(), 0xFFF5E58A.toInt()
+    )
+
     val colors = intArrayOf(
         0xFF1E5AA8.toInt(), 0xFF4A90E2.toInt(), 0xFF039BE5.toInt(), 0xFF3F51B5.toInt(),
         0xFF8E24AA.toInt(), 0xFFAD1FB0.toInt(), 0xFFC2185B.toInt(), 0xFFD50000.toInt(),

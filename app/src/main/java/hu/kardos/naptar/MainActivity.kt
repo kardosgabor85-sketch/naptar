@@ -43,7 +43,7 @@ class MainActivity : Activity() {
         setContentView(buildUi())
         handleIntent(intent)
         if (!CalendarRepo.hasPermission(this)) {
-            requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR), 1)
+            requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR), 1)
         }
         CalendarChangeJob.schedule(this)
     }
@@ -144,7 +144,7 @@ class MainActivity : Activity() {
                 setColor(0xFF3A3A3A.toInt())
             }
             elevation = 6f * d
-            setOnClickListener { openSafe(CalendarRepo.insertIntent(null)) }
+            setOnClickListener { startActivity(EventEditActivity.newIntent(this@MainActivity, null)) }
         }
         root.addView(fab, FrameLayout.LayoutParams(dp(64), dp(64)).apply {
             gravity = Gravity.BOTTOM or Gravity.END
@@ -260,25 +260,11 @@ class MainActivity : Activity() {
                 s.append(time).append("   ").append(ev.title)
                 s as CharSequence
             }.toTypedArray()
-            b.setItems(items) { _, which -> openSafe(CalendarRepo.viewEventIntent(list[which])) }
+            b.setItems(items) { _, which -> startActivity(EventEditActivity.editIntent(this, list[which])) }
         }
-        b.setPositiveButton("Új esemény") { _, _ -> openSafe(CalendarRepo.insertIntent(day)) }
+        b.setPositiveButton("Új esemény") { _, _ -> startActivity(EventEditActivity.newIntent(this, day)) }
         b.setNegativeButton("Bezár", null)
-        val dlg = b.create()
-        dlg.show()
-        dlg.listView?.setOnItemLongClickListener { _, _, pos, _ ->
-            val ev = list[pos]
-            dlg.dismiss()
-            pickColor("„${ev.title}” színe", null) { color ->
-                Prefs.setEvColor(this, ev.id, color)
-                reload()
-                WeekWidgetProvider.updateAll(this)
-            }
-            true
-        }
-        if (list.isNotEmpty()) {
-            Toast.makeText(this, "Tipp: hosszan nyomva színt adhatsz az eseménynek", Toast.LENGTH_SHORT).show()
-        }
+        b.show()
     }
 
     /** Színválasztó: 16 szín + "Alapértelmezett" (null). */

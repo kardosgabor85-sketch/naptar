@@ -33,7 +33,7 @@ object WeekRenderer {
 
         val labelW = w * LABEL_FRACTION
         val colW = (w - labelW) / 7f
-        val headerH = 30f * d
+        val headerH = 24f * d
         val days = (0..6).map { weekStart.plusDays(it.toLong()) }
         val today = LocalDate.now()
 
@@ -51,8 +51,8 @@ object WeekRenderer {
         val hourH = (bottom - top) / hours
 
         // --- fejléc: H7 K8 ...
-        val letterP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = condensed; textSize = 16f * d }
-        val numP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = condensed; textSize = 10f * d }
+        val letterP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = condensed; textSize = 13f * d }
+        val numP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = condensed; textSize = 8.5f * d }
         for ((i, day) in days.withIndex()) {
             val x = labelW + i * colW
             val isToday = day == today
@@ -64,8 +64,8 @@ object WeekRenderer {
             val lw = letterP.measureText(letter)
             val nw = numP.measureText(num)
             val sx = x + (colW - lw - nw - 1f * d) / 2f
-            cv.drawText(letter, sx, headerH - 8f * d, letterP)
-            cv.drawText(num, sx + lw + 1f * d, headerH - 16f * d, numP)
+            cv.drawText(letter, sx, headerH - 7f * d, letterP)
+            cv.drawText(num, sx + lw + 1f * d, headerH - 12.5f * d, numP)
         }
 
         // --- mai oszlop árnyékolása
@@ -90,7 +90,7 @@ object WeekRenderer {
         val hourP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = condensed
             color = 0xFFAAAAAA.toInt()
-            textSize = minOf(13f * d, hourH * 0.45f)
+            textSize = minOf(10.5f * d, hourH * 0.4f)
             textAlign = Paint.Align.CENTER
         }
         for (k in 0 until hours) {
