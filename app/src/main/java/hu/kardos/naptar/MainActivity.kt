@@ -120,7 +120,7 @@ class MainActivity : Activity() {
 
         monthView = MonthView(this).apply {
             onDayClick = { showDay(it) }
-            onSwipe = { delta -> month = month.plusMonths(delta.toLong()); reload() }
+            onSwipe = { delta -> this@MainActivity.month = this@MainActivity.month.plusMonths(delta.toLong()); reload() }
         }
         col.addView(monthView, LinearLayout.LayoutParams(-1, 0, 1f))
 
