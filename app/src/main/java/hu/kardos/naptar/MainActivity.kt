@@ -28,9 +28,19 @@ import java.time.format.DateTimeFormatter
 class MainActivity : Activity() {
 
     private lateinit var titleView: TextView
+    private lateinit var subtitleView: TextView
     private lateinit var monthView: MonthView
+    private lateinit var monthBox: LinearLayout
+    private lateinit var timeGrid: TimeGridView
+    private lateinit var gridBox: LinearLayout
+    private lateinit var daysLabel: TextView
+    private lateinit var daysSeek: android.widget.SeekBar
     private lateinit var tabs: LinearLayout
-    private var month: YearMonth = YearMonth.now()
+    private var cur: LocalDate = LocalDate.now()
+    private var mode = 0          // 0 = hónap, 1 = napok (idővonal)
+    private var gridDays = 1
+    private var scrolledOnce = false
+    private val prefs by lazy { getSharedPreferences("naptar", MODE_PRIVATE) }
     private var pendingDay: LocalDate? = null
     private var lastEvents: List<Ev> = emptyList()
     private val d by lazy { resources.displayMetrics.density }
@@ -40,8 +50,11 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = Color.BLACK
         window.navigationBarColor = Color.BLACK
+        mode = prefs.getInt("viewMode", 0)
+        gridDays = prefs.getInt("gridDays", 1).coerceIn(1, 7)
         setContentView(buildUi())
         handleIntent(intent)
+        applyMode()
         if (!CalendarRepo.hasPermission(this)) {
             requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR), 1)
         }
@@ -59,8 +72,10 @@ class MainActivity : Activity() {
         val epochDay = i?.getLongExtra(EXTRA_DAY, Long.MIN_VALUE) ?: Long.MIN_VALUE
         if (epochDay != Long.MIN_VALUE) {
             val day = LocalDate.ofEpochDay(epochDay)
-            month = YearMonth.from(day)
-            pendingDay = day
+            cur = day
+            mode = 1
+            gridDays = 1
+            if (::timeGrid.isInitialized) applyMode()
             i?.removeExtra(EXTRA_DAY)
         }
     }
@@ -89,14 +104,26 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(16), 0, dp(4), 0)
         }
+        val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         titleView = TextView(this).apply {
             textSize = 24f
             setTextColor(Color.WHITE)
             typeface = Typeface.create("sans-serif-condensed", Typeface.NORMAL)
         }
-        bar.addView(titleView, LinearLayout.LayoutParams(0, -2, 1f))
+        subtitleView = TextView(this).apply {
+            textSize = 14f
+            setTextColor(0xFFAAAAAA.toInt())
+            typeface = Typeface.create("sans-serif-condensed", Typeface.NORMAL)
+        }
+        titles.addView(titleView)
+        titles.addView(subtitleView)
+        bar.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
+        bar.addView(iconButton(R.drawable.ic_view) {
+            mode = if (mode == 0) 1 else 0
+            applyMode()
+        })
         bar.addView(iconButton(R.drawable.ic_today) {
-            month = YearMonth.now(); reload()
+            cur = LocalDate.now(); scrolledOnce = false; reload()
         })
         bar.addView(iconButton(R.drawable.ic_settings) {
             startActivity(Intent(this, SettingsActivity::class.java))
@@ -116,13 +143,57 @@ class MainActivity : Activity() {
                 setPadding(dp(6), dp(8), 0, dp(8))
             }, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        col.addView(head, LinearLayout.LayoutParams(-1, -2))
-
+        monthBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        monthBox.addView(head, LinearLayout.LayoutParams(-1, -2))
         monthView = MonthView(this).apply {
-            onDayClick = { showDay(it) }
-            onSwipe = { delta -> this@MainActivity.month = this@MainActivity.month.plusMonths(delta.toLong()); reload() }
+            onDayClick = { day -> cur = day; mode = 1; applyMode() }
+            onSwipe = { delta -> cur = cur.plusMonths(delta.toLong()); reload() }
         }
-        col.addView(monthView, LinearLayout.LayoutParams(-1, 0, 1f))
+        monthBox.addView(monthView, LinearLayout.LayoutParams(-1, 0, 1f))
+        col.addView(monthBox, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        // idővonal (1–7 nap)
+        gridBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        timeGrid = TimeGridView(this).apply {
+            onEventClick = { ev -> startActivity(EventEditActivity.editIntent(this@MainActivity, ev)) }
+            onNewClick = { t -> startActivity(EventEditActivity.newAtIntent(this@MainActivity, t)) }
+            onDayClick = { day -> cur = day; gridDays = 1; daysSeek.progress = 0; applyMode() }
+            onSwipe = { delta ->
+                cur = cur.plusDays((delta * (if (gridDays == 7) 7 else gridDays)).toLong())
+                reload()
+            }
+        }
+        gridBox.addView(timeGrid, LinearLayout.LayoutParams(-1, 0, 1f))
+        val daysRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(0xFF202020.toInt())
+            setPadding(dp(16), 0, dp(8), 0)
+        }
+        daysLabel = TextView(this).apply {
+            textSize = 17f
+            setTextColor(0xFFAAAAAA.toInt())
+            typeface = Typeface.create("sans-serif-condensed", Typeface.NORMAL)
+        }
+        daysRow.addView(daysLabel, LinearLayout.LayoutParams(dp(72), -2))
+        daysSeek = android.widget.SeekBar(this).apply {
+            max = 6
+            progress = gridDays - 1
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: android.widget.SeekBar?, p: Int, fromUser: Boolean) {
+                    if (gridDays != p + 1) {
+                        gridDays = p + 1
+                        prefs.edit().putInt("gridDays", gridDays).apply()
+                        reload()
+                    }
+                }
+                override fun onStartTrackingTouch(s: android.widget.SeekBar?) {}
+                override fun onStopTrackingTouch(s: android.widget.SeekBar?) {}
+            })
+        }
+        daysRow.addView(daysSeek, LinearLayout.LayoutParams(0, -2, 1f))
+        gridBox.addView(daysRow, LinearLayout.LayoutParams(-1, dp(48)))
+        col.addView(gridBox, LinearLayout.LayoutParams(-1, 0, 1f))
 
         // alsó naptár-fülek
         tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -144,7 +215,7 @@ class MainActivity : Activity() {
                 setColor(0xFF3A3A3A.toInt())
             }
             elevation = 6f * d
-            setOnClickListener { startActivity(EventEditActivity.newIntent(this@MainActivity, null)) }
+            setOnClickListener { startActivity(EventEditActivity.newIntent(this@MainActivity, if (mode == 1) cur else null)) }
         }
         root.addView(fab, FrameLayout.LayoutParams(dp(64), dp(64)).apply {
             gravity = Gravity.BOTTOM or Gravity.END
@@ -219,20 +290,72 @@ class MainActivity : Activity() {
 
     // ---------- adatok ----------
 
+    private fun applyMode() {
+        prefs.edit().putInt("viewMode", mode).putInt("gridDays", gridDays).apply()
+        monthBox.visibility = if (mode == 0) View.VISIBLE else View.GONE
+        gridBox.visibility = if (mode == 1) View.VISIBLE else View.GONE
+        if (daysSeek.progress != gridDays - 1) daysSeek.progress = gridDays - 1
+        if (mode == 1 && !scrolledOnce) {
+            timeGrid.scrollToHour(7.5f)
+            scrolledOnce = true
+        }
+        reload()
+    }
+
+    private fun gridStart(): LocalDate =
+        if (gridDays == 7) cur.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY)) else cur
+
+    private fun updateTitle() {
+        val today = LocalDate.now()
+        if (mode == 0) {
+            titleView.text = "${cur.year}. ${Hu.months[cur.monthValue - 1]}"
+            subtitleView.visibility = View.GONE
+            return
+        }
+        subtitleView.visibility = View.VISIBLE
+        daysLabel.text = "$gridDays NAP"
+        val st = gridStart()
+        if (gridDays == 1) {
+            titleView.text = EventEditActivity.fmtDate(st)
+            val diff = java.time.temporal.ChronoUnit.DAYS.between(today, st)
+            subtitleView.text = when (diff) {
+                0L -> "Ma"
+                1L -> "Holnap"
+                -1L -> "Tegnap"
+                else -> (if (diff > 0) "+" else "\u2212") + Math.abs(diff) + " nap"
+            }
+        } else {
+            val en = st.plusDays((gridDays - 1).toLong())
+            titleView.text = EventEditActivity.fmtDate(st).substringBefore(",") + " – " +
+                (if (en.month == st.month) "${en.dayOfMonth}." else EventEditActivity.fmtDate(en).substringBefore(","))
+            subtitleView.text = "Hét " + st.get(java.time.temporal.IsoFields.WEEK_OF_WEEK_BASED_YEAR)
+        }
+    }
+
     private fun reload() {
-        val m = month
-        titleView.text = "${m.year}. ${Hu.months[m.monthValue - 1]}"
+        updateTitle()
         val ctx = applicationContext
+        val m0 = mode
+        val c0 = cur
+        val g0 = gridDays
         Thread {
             val cals = CalendarRepo.calendars(ctx)
-            val first = m.atDay(1).with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
-            val evs = CalendarRepo.events(ctx, first, first.plusDays(42))
+            val from: LocalDate
+            val to: LocalDate
+            if (m0 == 0) {
+                from = YearMonth.from(c0).atDay(1).with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+                to = from.plusDays(42)
+            } else {
+                from = if (g0 == 7) c0.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY)) else c0
+                to = from.plusDays(g0.toLong())
+            }
+            val evs = CalendarRepo.events(ctx, from, to)
             runOnUiThread {
-                if (m != month) return@runOnUiThread
+                if (m0 != mode || c0 != cur || g0 != gridDays) return@runOnUiThread
                 lastEvents = evs
-                monthView.setData(m, evs)
+                if (mode == 0) monthView.setData(YearMonth.from(cur), evs)
+                else timeGrid.setData(from, gridDays, evs)
                 buildTabs(cals)
-                pendingDay?.let { pendingDay = null; showDay(it) }
             }
         }.start()
     }

@@ -58,6 +58,7 @@ class WeekWidgetProvider : AppWidgetProvider() {
             val mgr = AppWidgetManager.getInstance(ctx)
             val ids = mgr.getAppWidgetIds(ComponentName(ctx, WeekWidgetProvider::class.java))
             for (id in ids) update(ctx, mgr, id)
+            AgendaWidgetProvider.updateAll(ctx)
         }
 
         fun update(ctx: Context, mgr: AppWidgetManager, id: Int) {

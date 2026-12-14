@@ -126,8 +126,11 @@ class EventEditActivity : Activity() {
 
     private fun initNew() {
         val epochDay = intent.getLongExtra(EXTRA_DAY, Long.MIN_VALUE)
+        val startMs = intent.getLongExtra(EXTRA_START, Long.MIN_VALUE)
         val now = LocalDateTime.now()
-        start = if (epochDay != Long.MIN_VALUE) {
+        start = if (startMs != Long.MIN_VALUE) {
+            Instant.ofEpochMilli(startMs).atZone(zone).toLocalDateTime()
+        } else if (epochDay != Long.MIN_VALUE) {
             val day = LocalDate.ofEpochDay(epochDay)
             if (day == LocalDate.now()) now.truncatedTo(ChronoUnit.HOURS).plusHours(1) else day.atTime(9, 0)
         } else now.truncatedTo(ChronoUnit.HOURS).plusHours(1)
@@ -629,6 +632,15 @@ class EventEditActivity : Activity() {
     // ---------- mentés / törlés ----------
 
     private fun save() {
+        if (eventId > 0 && origRrule != null) {
+            dlg().setTitle("Ismétlődő esemény")
+                .setItems(arrayOf("Csak ez az alkalom", "Az összes alkalom")) { _, w -> doSave(w == 0) }
+                .setNegativeButton("Mégse", null)
+                .show()
+        } else doSave(false)
+    }
+
+    private fun doSave(single: Boolean) {
         if (checkSelfPermission(Manifest.permission.WRITE_CALENDAR) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR), 2)
             Toast.makeText(this, "Engedélyezd a naptár írását, majd ments újra.", Toast.LENGTH_LONG).show()
@@ -679,7 +691,20 @@ class EventEditActivity : Activity() {
 
         val id: Long
         try {
-            if (eventId > 0) {
+            if (single) {
+                // kivétel: csak ez az előfordulás változik
+                val ex = ContentValues(cv)
+                ex.remove(Events.CALENDAR_ID)
+                ex.remove(Events.RRULE)
+                ex.remove(Events.DURATION)
+                ex.put(Events.DTSTART, b)
+                ex.put(Events.DTEND, e)
+                ex.put(Events.ORIGINAL_INSTANCE_TIME, instBegin)
+                val u = contentResolver.insert(
+                    android.net.Uri.withAppendedPath(Events.CONTENT_EXCEPTION_URI, eventId.toString()), ex
+                ) ?: throw IllegalStateException("kivétel")
+                id = ContentUris.parseId(u)
+            } else if (eventId > 0) {
                 contentResolver.update(ContentUris.withAppendedId(Events.CONTENT_URI, eventId), cv, null, null)
                 id = eventId
             } else {
@@ -755,8 +780,15 @@ class EventEditActivity : Activity() {
     }
 
     private fun confirmDelete() {
-        val msg = if (origRrule != null) "Ez ismétlődő esemény: az összes előfordulása törlődik." else "Biztosan törlöd?"
-        dlg().setTitle("Esemény törlése").setMessage(msg)
+        if (origRrule != null) {
+            dlg().setTitle("Ismétlődő esemény törlése")
+                .setItems(arrayOf("Csak ez az alkalom", "Az összes alkalom")) { _, w ->
+                    if (w == 0) deleteSingle() else deleteAll()
+                }
+                .setNegativeButton("Mégse", null).show()
+            return
+        }
+        dlg().setTitle("Esemény törlése").setMessage("Biztosan törlöd?")
             .setPositiveButton("Törlés") { _, _ ->
                 try {
                     contentResolver.delete(ContentUris.withAppendedId(Events.CONTENT_URI, eventId), null, null)
@@ -770,11 +802,40 @@ class EventEditActivity : Activity() {
             .setNegativeButton("Mégse", null).show()
     }
 
+    private fun deleteSingle() {
+        try {
+            val ex = ContentValues()
+            ex.put(Events.ORIGINAL_INSTANCE_TIME, instBegin)
+            ex.put(Events.STATUS, Events.STATUS_CANCELED)
+            contentResolver.insert(android.net.Uri.withAppendedPath(Events.CONTENT_EXCEPTION_URI, eventId.toString()), ex)
+            WeekWidgetProvider.updateAll(this)
+            finish()
+        } catch (ex: Exception) {
+            Toast.makeText(this, "Törlés sikertelen: ${ex.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun deleteAll() {
+        try {
+            contentResolver.delete(ContentUris.withAppendedId(Events.CONTENT_URI, eventId), null, null)
+            Prefs.setEvColor(this, eventId, null)
+            WeekWidgetProvider.updateAll(this)
+            finish()
+        } catch (ex: Exception) {
+            Toast.makeText(this, "Törlés sikertelen: ${ex.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
     companion object {
         const val EXTRA_EVENT_ID = "hu.kardos.naptar.EVENT_ID"
         const val EXTRA_BEGIN = "hu.kardos.naptar.BEGIN"
         const val EXTRA_END = "hu.kardos.naptar.END"
         const val EXTRA_DAY = "hu.kardos.naptar.NEW_DAY"
+        const val EXTRA_START = "hu.kardos.naptar.NEW_START"
+
+        fun newAtIntent(c: Context, t: LocalDateTime): Intent =
+            Intent(c, EventEditActivity::class.java)
+                .putExtra(EXTRA_START, t.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
 
         private val shortMonths = arrayOf("jan.", "febr.", "márc.", "ápr.", "máj.", "jún.", "júl.", "aug.", "szept.", "okt.", "nov.", "dec.")
 
