@@ -211,15 +211,6 @@ object CalendarRepo {
             }
         } catch (e: Exception) {
         }
-        // más appok (pl. Business Calendar) által az eseményhez mentett szín
-        val propColors = extPropColors(c, out.map { it.id }.distinct())
-        if (propColors.isNotEmpty()) {
-            for (i in out.indices) {
-                val ev = out[i]
-                val pc = propColors[ev.id] ?: continue
-                if (Prefs.evColor(c, ev.id) == null) out[i] = ev.copy(color = pc)
-            }
-        }
         // Üzleti Naptár (Business Calendar) saját színei: rejtett eseménytulajdonságban
         val ext = extendedColors(c, out.map { it.id }.toSet())
         val res = if (ext.isEmpty()) out else out.map { ev ->
@@ -228,20 +219,6 @@ object CalendarRepo {
         }.toMutableList()
         res.sortWith(compareBy<Ev>({ !it.allDay }, { it.startTime }, { it.title }))
         return res
-    }
-
-    /** Színnek tűnő érték felismerése: egész szám (ARGB), #RRGGBB, #AARRGGBB vagy hex szám. */
-    fun parseColor(v: String?): Int? {
-        if (v == null) return null
-        val t = v.trim()
-        if (t.isEmpty()) return null
-        try {
-            if (t.startsWith("#")) return opaque(android.graphics.Color.parseColor(t))
-            t.toLongOrNull()?.let { return opaque(it.toInt()) }
-            if (t.length == 6 || t.length == 8) return opaque(java.lang.Long.parseLong(t, 16).toInt())
-        } catch (e: Exception) {
-        }
-        return null
     }
 
     private fun isColorName(n: String): Boolean {
@@ -309,35 +286,6 @@ object CalendarRepo {
         }
         if (found == 0) return "${evs.size} esemény, de egyiknek sincs kiterjesztett tulajdonsága."
         return sb.toString()
-    }
-
-    /** Kiterjesztett tulajdonságok (Google-lel szinkronizálódnak) – szín keresése bennük. */
-    private fun extPropColors(c: Context, ids: List<Long>): Map<Long, Int> {
-        val map = HashMap<Long, Int>()
-        if (ids.isEmpty()) return map
-        try {
-            for (chunk in ids.chunked(400)) {
-                c.contentResolver.query(
-                    CalendarContract.ExtendedProperties.CONTENT_URI,
-                    arrayOf(
-                        CalendarContract.ExtendedProperties.EVENT_ID,
-                        CalendarContract.ExtendedProperties.NAME,
-                        CalendarContract.ExtendedProperties.VALUE
-                    ),
-                    CalendarContract.ExtendedProperties.EVENT_ID + " IN (" + chunk.joinToString(",") + ")",
-                    null, null
-                )?.use { cur ->
-                    while (cur.moveToNext()) {
-                        val name = cur.getString(1) ?: continue
-                        if (!name.contains("color", true) && !name.contains("colour", true)) continue
-                        val col = parseColor(cur.getString(2)) ?: continue
-                        map[cur.getLong(0)] = col
-                    }
-                }
-            }
-        } catch (e: Exception) {
-        }
-        return map
     }
 
     fun parseColor(v: String?): Int? {
