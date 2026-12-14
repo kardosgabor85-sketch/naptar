@@ -264,7 +264,30 @@ class MainActivity : Activity() {
         }
         b.setPositiveButton("Új esemény") { _, _ -> startActivity(EventEditActivity.newIntent(this, day)) }
         b.setNegativeButton("Bezár", null)
-        b.show()
+        val dlg = b.create()
+        dlg.show()
+        dlg.listView?.setOnItemLongClickListener { _, _, pos, _ ->
+            val ev = list[pos]
+            val txt = CalendarRepo.dump(this, ev.id)
+            AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Részletek: " + ev.title)
+                .setView(android.widget.ScrollView(this).apply {
+                    addView(TextView(this@MainActivity).apply {
+                        text = txt
+                        textSize = 12f
+                        setTextIsSelectable(true)
+                        setPadding(dp(20), dp(8), dp(20), dp(8))
+                    })
+                })
+                .setPositiveButton("Másolás") { _, _ ->
+                    val cm = getSystemService(android.content.ClipboardManager::class.java)
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("esemeny", txt))
+                    Toast.makeText(this, "Vágólapra másolva", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("Bezár", null)
+                .show()
+            true
+        }
     }
 
     /** Színválasztó: 16 szín + "Alapértelmezett" (null). */

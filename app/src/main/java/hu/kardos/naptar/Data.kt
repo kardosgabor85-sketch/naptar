@@ -202,8 +202,104 @@ object CalendarRepo {
             }
         } catch (e: Exception) {
         }
+        // más appok (pl. Business Calendar) által az eseményhez mentett szín
+        val propColors = extPropColors(c, out.map { it.id }.distinct())
+        if (propColors.isNotEmpty()) {
+            for (i in out.indices) {
+                val ev = out[i]
+                val pc = propColors[ev.id] ?: continue
+                if (Prefs.evColor(c, ev.id) == null) out[i] = ev.copy(color = pc)
+            }
+        }
         out.sortWith(compareBy<Ev>({ !it.allDay }, { it.startTime }, { it.title }))
         return out
+    }
+
+    /** Kiterjesztett tulajdonságok (Google-lel szinkronizálódnak) – szín keresése bennük. */
+    private fun extPropColors(c: Context, ids: List<Long>): Map<Long, Int> {
+        val map = HashMap<Long, Int>()
+        if (ids.isEmpty()) return map
+        try {
+            for (chunk in ids.chunked(400)) {
+                c.contentResolver.query(
+                    CalendarContract.ExtendedProperties.CONTENT_URI,
+                    arrayOf(
+                        CalendarContract.ExtendedProperties.EVENT_ID,
+                        CalendarContract.ExtendedProperties.NAME,
+                        CalendarContract.ExtendedProperties.VALUE
+                    ),
+                    CalendarContract.ExtendedProperties.EVENT_ID + " IN (" + chunk.joinToString(",") + ")",
+                    null, null
+                )?.use { cur ->
+                    while (cur.moveToNext()) {
+                        val name = cur.getString(1) ?: continue
+                        if (!name.contains("color", true) && !name.contains("colour", true)) continue
+                        val col = parseColor(cur.getString(2)) ?: continue
+                        map[cur.getLong(0)] = col
+                    }
+                }
+            }
+        } catch (e: Exception) {
+        }
+        return map
+    }
+
+    fun parseColor(v: String?): Int? {
+        val s = v?.trim() ?: return null
+        if (s.isEmpty()) return null
+        return try {
+            when {
+                s.startsWith("#") -> opaque(android.graphics.Color.parseColor(s))
+                s.startsWith("0x", true) -> opaque(java.lang.Long.parseLong(s.substring(2), 16).toInt())
+                s.matches(Regex("-?\\d+")) -> {
+                    val n = s.toLong()
+                    if (n == 0L || (n in 1..99)) null else opaque(n.toInt())
+                }
+                s.matches(Regex("[0-9a-fA-F]{6}|[0-9a-fA-F]{8}")) -> opaque(java.lang.Long.parseLong(s, 16).toInt())
+                else -> null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** Diagnosztika: egy esemény minden tárolt adata (szín-nyomozáshoz). */
+    fun dump(c: Context, eventId: Long): String {
+        val sb = StringBuilder()
+        try {
+            c.contentResolver.query(
+                android.content.ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId),
+                null, null, null, null
+            )?.use { cur ->
+                if (cur.moveToFirst()) {
+                    sb.append("== Events ==\n")
+                    for (i in 0 until cur.columnCount) {
+                        val v = try { cur.getString(i) } catch (e: Exception) { "?" }
+                        if (v != null && v.isNotEmpty()) sb.append(cur.getColumnName(i)).append(" = ").append(v.take(120)).append('\n')
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            sb.append("Events hiba: ").append(e.message).append('\n')
+        }
+        try {
+            sb.append("\n== ExtendedProperties ==\n")
+            var n = 0
+            c.contentResolver.query(
+                CalendarContract.ExtendedProperties.CONTENT_URI,
+                arrayOf(CalendarContract.ExtendedProperties.NAME, CalendarContract.ExtendedProperties.VALUE),
+                CalendarContract.ExtendedProperties.EVENT_ID + "=?", arrayOf(eventId.toString()), null
+            )?.use { cur ->
+                while (cur.moveToNext()) {
+                    n++
+                    sb.append(cur.getString(0)).append(" = ").append((cur.getString(1) ?: "").take(200)).append('\n')
+                }
+            }
+            if (n == 0) sb.append("(nincs)\n")
+        } catch (e: Exception) {
+            sb.append("ExtendedProperties hiba: ").append(e.message).append('\n')
+        }
+        return sb.toString()
     }
 
     private fun eventColorKeys(c: Context): Map<String, Int> {
