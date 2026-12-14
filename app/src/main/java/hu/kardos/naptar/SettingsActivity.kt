@@ -70,6 +70,19 @@ class SettingsActivity : Activity() {
         })
 
         col.addView(Button(this).apply {
+            text = "Színadatok vizsgálata (Üzleti Naptár)"
+            setOnClickListener {
+                val txt = CalendarRepo.extendedDump(this@SettingsActivity, java.time.LocalDate.now().minusDays(7), 21)
+                val name = Prefs.extColorName(this@SettingsActivity)
+                android.app.AlertDialog.Builder(this@SettingsActivity)
+                    .setTitle("Rejtett eseménytulajdonságok")
+                    .setMessage((if (name != null) "Felismert színmező: $name\n\n" else "Színmezőt nem találtam.\n\n") + txt)
+                    .setPositiveButton("OK", null)
+                    .show()
+            }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(24) })
+
+        col.addView(Button(this).apply {
             text = "Mentés"
             setOnClickListener {
                 if (end.value <= start.value) {

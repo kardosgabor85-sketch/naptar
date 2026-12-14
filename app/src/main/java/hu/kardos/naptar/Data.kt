@@ -81,6 +81,15 @@ object Prefs {
         sp(c).edit().putLong("lastCal", id).apply()
     }
 
+    /** A BC színtulajdonságának neve és egy minta-értéke (az íráshoz ugyanilyen formátum kell). */
+    fun extColorName(c: Context): String? = sp(c).getString("extName", null)
+    fun extColorSample(c: Context): String = sp(c).getString("extSample", "") ?: ""
+    fun setExtColorName(c: Context, name: String, sample: String) {
+        if (sp(c).getString("extName", null) != name) {
+            sp(c).edit().putString("extName", name).putString("extSample", sample).apply()
+        }
+    }
+
     fun weekOffset(c: Context, id: Int) = sp(c).getInt("wo_$id", 0)
     fun setWeekOffset(c: Context, id: Int, v: Int) {
         sp(c).edit().putInt("wo_$id", v).apply()
@@ -211,8 +220,95 @@ object CalendarRepo {
                 if (Prefs.evColor(c, ev.id) == null) out[i] = ev.copy(color = pc)
             }
         }
-        out.sortWith(compareBy<Ev>({ !it.allDay }, { it.startTime }, { it.title }))
-        return out
+        // Üzleti Naptár (Business Calendar) saját színei: rejtett eseménytulajdonságban
+        val ext = extendedColors(c, out.map { it.id }.toSet())
+        val res = if (ext.isEmpty()) out else out.map { ev ->
+            val x = ext[ev.id]
+            if (x != null && Prefs.evColor(c, ev.id) == null) ev.copy(color = x) else ev
+        }.toMutableList()
+        res.sortWith(compareBy<Ev>({ !it.allDay }, { it.startTime }, { it.title }))
+        return res
+    }
+
+    /** Színnek tűnő érték felismerése: egész szám (ARGB), #RRGGBB, #AARRGGBB vagy hex szám. */
+    fun parseColor(v: String?): Int? {
+        if (v == null) return null
+        val t = v.trim()
+        if (t.isEmpty()) return null
+        try {
+            if (t.startsWith("#")) return opaque(android.graphics.Color.parseColor(t))
+            t.toLongOrNull()?.let { return opaque(it.toInt()) }
+            if (t.length == 6 || t.length == 8) return opaque(java.lang.Long.parseLong(t, 16).toInt())
+        } catch (e: Exception) {
+        }
+        return null
+    }
+
+    private fun isColorName(n: String): Boolean {
+        val l = n.lowercase()
+        return l.contains("color") || l.contains("colour") || l.contains("farbe")
+    }
+
+    /** Eseményenként a színnek látszó kiterjesztett tulajdonság (a BC így szinkronizálja a bővített színeket). */
+    fun extendedColors(c: Context, ids: Set<Long>): Map<Long, Int> {
+        if (ids.isEmpty()) return emptyMap()
+        val map = HashMap<Long, Int>()
+        try {
+            for (chunk in ids.chunked(400)) {
+                c.contentResolver.query(
+                    CalendarContract.ExtendedProperties.CONTENT_URI,
+                    arrayOf(
+                        CalendarContract.ExtendedProperties.EVENT_ID,
+                        CalendarContract.ExtendedProperties.NAME,
+                        CalendarContract.ExtendedProperties.VALUE
+                    ),
+                    CalendarContract.ExtendedProperties.EVENT_ID + " IN (" + chunk.joinToString(",") + ")",
+                    null, null
+                )?.use { cur ->
+                    while (cur.moveToNext()) {
+                        val name = cur.getString(1) ?: continue
+                        if (!isColorName(name)) continue
+                        val col = parseColor(cur.getString(2)) ?: continue
+                        map[cur.getLong(0)] = col
+                        Prefs.setExtColorName(c, name, cur.getString(2) ?: "")
+                    }
+                }
+            }
+        } catch (e: Exception) {
+        }
+        return map
+    }
+
+    /** Diagnosztika: az események összes kiterjesztett tulajdonsága. */
+    fun extendedDump(c: Context, from: LocalDate, days: Int): String {
+        val evs = events(c, from, from.plusDays(days.toLong()))
+        if (evs.isEmpty()) return "Nincs esemény a következő $days napban."
+        val byId = evs.associateBy { it.id }
+        val sb = StringBuilder()
+        var found = 0
+        try {
+            c.contentResolver.query(
+                CalendarContract.ExtendedProperties.CONTENT_URI,
+                arrayOf(
+                    CalendarContract.ExtendedProperties.EVENT_ID,
+                    CalendarContract.ExtendedProperties.NAME,
+                    CalendarContract.ExtendedProperties.VALUE
+                ),
+                CalendarContract.ExtendedProperties.EVENT_ID + " IN (" + byId.keys.joinToString(",") + ")",
+                null, CalendarContract.ExtendedProperties.EVENT_ID
+            )?.use { cur ->
+                while (cur.moveToNext()) {
+                    found++
+                    val t = byId[cur.getLong(0)]?.title ?: "?"
+                    sb.append("• ").append(t).append("\n   ").append(cur.getString(1)).append(" = ")
+                        .append((cur.getString(2) ?: "null").take(80)).append("\n")
+                }
+            }
+        } catch (e: Exception) {
+            return "Hiba: ${e.message}"
+        }
+        if (found == 0) return "${evs.size} esemény, de egyiknek sincs kiterjesztett tulajdonsága."
+        return sb.toString()
     }
 
     /** Kiterjesztett tulajdonságok (Google-lel szinkronizálódnak) – szín keresése bennük. */

@@ -689,6 +689,9 @@ class EventEditActivity : Activity() {
         }
         Prefs.setLastCal(this, c0.id)
 
+        // bővített szín a BC-vel kompatibilis rejtett tulajdonságba is (így a Google szinkronizálja)
+        writeExtColor(c0, id, if (colorMode == 2) localColor else null)
+
         // szín
         try {
             val ccv = ContentValues()
@@ -715,6 +718,37 @@ class EventEditActivity : Activity() {
         WeekWidgetProvider.updateAll(this)
         Toast.makeText(this, "Mentve", Toast.LENGTH_SHORT).show()
         finish()
+    }
+
+    private fun writeExtColor(c0: WCal, id: Long, color: Int?) {
+        val name = Prefs.extColorName(this) ?: return
+        try {
+            val uri = CalendarContract.ExtendedProperties.CONTENT_URI.buildUpon()
+                .appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER, "true")
+                .appendQueryParameter(CalendarContract.Calendars.ACCOUNT_NAME, c0.account)
+                .appendQueryParameter(CalendarContract.Calendars.ACCOUNT_TYPE, c0.accountType)
+                .build()
+            contentResolver.delete(
+                uri,
+                CalendarContract.ExtendedProperties.EVENT_ID + "=? AND " + CalendarContract.ExtendedProperties.NAME + "=?",
+                arrayOf(id.toString(), name)
+            )
+            if (color != null) {
+                val sample = Prefs.extColorSample(this).trim()
+                val value = when {
+                    sample.startsWith("#") && sample.length == 9 -> String.format("#%08X", color)
+                    sample.startsWith("#") -> String.format("#%06X", color and 0xFFFFFF)
+                    sample.toLongOrNull() != null -> color.toString()
+                    else -> String.format("%06X", color and 0xFFFFFF)
+                }
+                val cv = ContentValues()
+                cv.put(CalendarContract.ExtendedProperties.EVENT_ID, id)
+                cv.put(CalendarContract.ExtendedProperties.NAME, name)
+                cv.put(CalendarContract.ExtendedProperties.VALUE, value)
+                contentResolver.insert(uri, cv)
+            }
+        } catch (e: Exception) {
+        }
     }
 
     private fun confirmDelete() {
