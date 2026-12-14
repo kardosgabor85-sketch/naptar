@@ -152,7 +152,8 @@ object CalendarRepo {
             CalendarContract.Instances.DISPLAY_COLOR,
             CalendarContract.Instances.CALENDAR_ID,
             CalendarContract.Instances.EVENT_COLOR,
-            CalendarContract.Instances.EVENT_COLOR_KEY
+            CalendarContract.Instances.EVENT_COLOR_KEY,
+            CalendarContract.Instances.DESCRIPTION
         )
         val hidden = Prefs.hidden(c)
         val cals = calendars(c).associateBy { it.id }
@@ -201,7 +202,8 @@ object CalendarRepo {
                             evOwn = keyColors[cal.account + "|" + cal.accountType + "|" + cur.getString(8)]
                         }
                     }
-                    val color = Prefs.evColor(c, evId) ?: evOwn ?: cal?.color ?: opaque(cur.getInt(5))
+                    val bc2 = if (cur.columnCount >= 10) Bc2.color(cur.getString(9)) else null
+                    val color = Prefs.evColor(c, evId) ?: bc2 ?: evOwn ?: cal?.color ?: opaque(cur.getInt(5))
                     out += Ev(
                         evId,
                         cur.getString(1)?.takeIf { it.isNotBlank() } ?: "(nincs cím)",
@@ -407,6 +409,26 @@ object Colors {
             (Color.green(c) + (255 - Color.green(c)) * f).toInt(),
             (Color.blue(c) + (255 - Color.blue(c)) * f).toInt()
         )
+    }
+}
+
+/** Üzleti Naptár (Business Calendar 2) színe: a leírás végén "BC2-Color: <ARGB egész>". */
+object Bc2 {
+    private val re = Regex("""\s*BC2-Color:\s*(-?\d+)\s*$""")
+
+    fun color(desc: String?): Int? {
+        if (desc == null) return null
+        val m = re.find(desc) ?: return null
+        return m.groupValues[1].toLongOrNull()?.let { opaque(it.toInt()) }
+    }
+
+    /** A leírás a BC2 színsor nélkül (ezt mutatjuk a felhasználónak). */
+    fun strip(desc: String?): String = if (desc == null) "" else desc.replace(re, "").trimEnd()
+
+    /** Leírás + színsor, a BC-vel azonos formában; color == null esetén színsor nélkül. */
+    fun build(userDesc: String, color: Int?): String {
+        val base = userDesc.trimEnd()
+        return if (color == null) base else base + "\n\nBC2-Color: " + color
     }
 }
 

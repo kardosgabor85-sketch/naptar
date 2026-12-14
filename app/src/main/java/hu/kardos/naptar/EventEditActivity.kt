@@ -155,7 +155,9 @@ class EventEditActivity : Activity() {
                     val dtEnd = if (c.isNull(2)) 0L else c.getLong(2)
                     allDay = c.getInt(3) != 0
                     locInit = c.getString(4) ?: ""
-                    descInit = c.getString(5) ?: ""
+                    val rawDesc = c.getString(5)
+                    descInit = Bc2.strip(rawDesc)
+                    bc2Init = Bc2.color(rawDesc)
                     val calId = c.getLong(6)
                     cal = cals.firstOrNull { it.id == calId }
                     origRrule = c.getString(7)
@@ -181,7 +183,7 @@ class EventEditActivity : Activity() {
             )?.use { c -> while (c.moveToNext()) reminders += c.getInt(0) }
         } catch (e: Exception) {
         }
-        val lc = Prefs.evColor(this, eventId)
+        val lc = Prefs.evColor(this, eventId) ?: bc2Init
         if (lc != null) {
             colorMode = 2; localColor = lc
         } else if (colorKey != null) {
@@ -193,6 +195,7 @@ class EventEditActivity : Activity() {
     private var titleInit = ""
     private var locInit = ""
     private var descInit = ""
+    private var bc2Init: Int? = null
 
     private fun googleColors(): List<Pair<String, Int>> {
         val c0 = cal ?: return emptyList()
@@ -527,7 +530,7 @@ class EventEditActivity : Activity() {
             })
         }
         col.addView(sectionLabel("Bővített színpaletta (csak ebben az appban)"))
-        val ext = Palette.extended.toList()
+        val ext = (if (colorMode == 2 && localColor !in Palette.extended) listOf(localColor) else emptyList()) + Palette.extended.toList()
         val selExt = if (colorMode == 2) ext.indexOf(localColor) else -1
         col.addView(swatchGrid(ext, selExt) { i ->
             colorMode = 2; localColor = ext[i]
@@ -654,7 +657,7 @@ class EventEditActivity : Activity() {
         val cv = ContentValues()
         cv.put(Events.TITLE, titleEdit.text.toString().trim())
         cv.put(Events.EVENT_LOCATION, locEdit.text.toString().trim())
-        cv.put(Events.DESCRIPTION, descEdit.text.toString().trim())
+        cv.put(Events.DESCRIPTION, Bc2.build(descEdit.text.toString().trim(), if (colorMode == 2) localColor else null))
         cv.put(Events.CALENDAR_ID, c0.id)
         cv.put(Events.ALL_DAY, if (allDay) 1 else 0)
         cv.put(Events.EVENT_TIMEZONE, tz)
@@ -700,7 +703,7 @@ class EventEditActivity : Activity() {
             contentResolver.update(ContentUris.withAppendedId(Events.CONTENT_URI, id), ccv, null, null)
         } catch (ex: Exception) {
         }
-        Prefs.setEvColor(this, id, if (colorMode == 2) localColor else null)
+        Prefs.setEvColor(this, id, null) // a szín a leírásban (BC2-Color) utazik, a Google szinkronizálja
 
         // emlékeztetők
         try {
