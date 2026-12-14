@@ -452,3 +452,52 @@ object Palette {
 }
 
 fun opaque(c: Int): Int = c or 0xFF000000.toInt()
+
+/** A widget megjelenése (Beállítások). Százalékok 0..100, méretek dp-ben. */
+data class WidgetStyle(
+    val grid: Int = 12,
+    val hLines: Boolean = true,
+    val vLines: Boolean = true,
+    val zebra: Int = 0,
+    val zebraColor: Int = 0xFFFFFFFF.toInt(),
+    val weekend: Int = 0,
+    val today: Int = 30,
+    val todayColor: Int = 0xFF000000.toInt(),
+    val eventSize: Float = 11.5f,
+    val headerSize: Float = 12f,
+    val hourSize: Float = 9.5f,
+    val rounded: Boolean = true
+) {
+    companion object {
+        private fun sp(c: Context) = c.getSharedPreferences("naptar", Context.MODE_PRIVATE)
+
+        fun load(c: Context): WidgetStyle {
+            val p = sp(c)
+            val def = WidgetStyle()
+            return WidgetStyle(
+                p.getInt("st_grid", def.grid),
+                p.getBoolean("st_h", def.hLines),
+                p.getBoolean("st_v", def.vLines),
+                p.getInt("st_zebra", def.zebra),
+                p.getInt("st_zebraColor", def.zebraColor),
+                p.getInt("st_weekend", def.weekend),
+                p.getInt("st_today", def.today),
+                p.getInt("st_todayColor", def.todayColor),
+                p.getFloat("st_ev", def.eventSize),
+                p.getFloat("st_head", def.headerSize),
+                p.getFloat("st_hour", def.hourSize),
+                p.getBoolean("st_round", def.rounded)
+            )
+        }
+
+        fun save(c: Context, s: WidgetStyle) {
+            sp(c).edit()
+                .putInt("st_grid", s.grid).putBoolean("st_h", s.hLines).putBoolean("st_v", s.vLines)
+                .putInt("st_zebra", s.zebra).putInt("st_zebraColor", s.zebraColor)
+                .putInt("st_weekend", s.weekend).putInt("st_today", s.today).putInt("st_todayColor", s.todayColor)
+                .putFloat("st_ev", s.eventSize).putFloat("st_head", s.headerSize).putFloat("st_hour", s.hourSize)
+                .putBoolean("st_round", s.rounded)
+                .apply()
+        }
+    }
+}

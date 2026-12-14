@@ -25,7 +25,7 @@ object WeekRenderer {
 
     fun render(
         w: Int, h: Int, d: Float, weekStart: LocalDate, evs: List<Ev>,
-        startHour: Int, endHour: Int
+        startHour: Int, endHour: Int, st: WidgetStyle = WidgetStyle()
     ): Bitmap {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val cv = Canvas(bmp)
@@ -33,7 +33,7 @@ object WeekRenderer {
 
         val labelW = w * LABEL_FRACTION
         val colW = (w - labelW) / 7f
-        val headerH = 24f * d
+        val headerH = (st.headerSize + 11f) * d
         val days = (0..6).map { weekStart.plusDays(it.toLong()) }
         val today = LocalDate.now()
 
@@ -51,8 +51,8 @@ object WeekRenderer {
         val hourH = (bottom - top) / hours
 
         // --- fejléc: H7 K8 ...
-        val letterP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = condensed; textSize = 13f * d }
-        val numP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = condensed; textSize = 8.5f * d }
+        val letterP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = condensed; textSize = st.headerSize * d }
+        val numP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = condensed; textSize = st.headerSize * 0.66f * d }
         for ((i, day) in days.withIndex()) {
             val x = labelW + i * colW
             val isToday = day == today
@@ -65,32 +65,53 @@ object WeekRenderer {
             val nw = numP.measureText(num)
             val sx = x + (colW - lw - nw - 1f * d) / 2f
             cv.drawText(letter, sx, headerH - 7f * d, letterP)
-            cv.drawText(num, sx + lw + 1f * d, headerH - 12.5f * d, numP)
+            cv.drawText(num, sx + lw + 1f * d, headerH - 7f * d - st.headerSize * 0.42f * d, numP)
         }
 
         // --- mai oszlop árnyékolása
         val todayIdx = days.indexOf(today)
-        if (todayIdx >= 0) {
+        val shadeP = Paint()
+
+        // --- zebracsíkozás (minden második óra)
+        if (st.zebra > 0) {
+            shadeP.color = withAlpha(st.zebraColor, st.zebra * 255 / 100)
+            for (k in 0 until hours) {
+                if (k % 2 == 1) cv.drawRect(labelW, top + k * hourH, w.toFloat(), top + (k + 1) * hourH, shadeP)
+            }
+        }
+        // --- hétvége
+        if (st.weekend > 0) {
+            shadeP.color = withAlpha(st.zebraColor, st.weekend * 255 / 100)
+            for (i in 5..6) {
+                val x = labelW + i * colW
+                cv.drawRect(x, top, x + colW, bottom, shadeP)
+            }
+        }
+        // --- mai oszlop
+        if (todayIdx >= 0 && st.today > 0) {
             val x = labelW + todayIdx * colW
-            cv.drawRect(x, top, x + colW, bottom, Paint().apply { color = 0x55202020 })
+            shadeP.color = withAlpha(st.todayColor, st.today * 255 / 100)
+            cv.drawRect(x, top, x + colW, bottom, shadeP)
         }
 
         // --- rács
-        val lineP = Paint().apply { color = 0x1AFFFFFF; strokeWidth = maxOf(1f, 0.7f * d) }
-        for (k in 1 until hours) {
-            val y = top + k * hourH
-            cv.drawLine(labelW, y, w.toFloat(), y, lineP)
-        }
-        for (i in 1 until 7) {
-            val x = labelW + i * colW
-            cv.drawLine(x, top, x, bottom, lineP)
+        val lineP = Paint().apply { color = withAlpha(0xFFFFFFFF.toInt(), st.grid * 255 / 100); strokeWidth = maxOf(1f, 0.7f * d) }
+        if (st.grid > 0) {
+            if (st.hLines) for (k in 1 until hours) {
+                val y = top + k * hourH
+                cv.drawLine(labelW, y, w.toFloat(), y, lineP)
+            }
+            if (st.vLines) for (i in 1 until 7) {
+                val x = labelW + i * colW
+                cv.drawLine(x, top, x, bottom, lineP)
+            }
         }
 
         // --- óra címkék
         val hourP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = condensed
             color = 0xFFAAAAAA.toInt()
-            textSize = minOf(10.5f * d, hourH * 0.4f)
+            textSize = minOf(st.hourSize * d, hourH * 0.45f)
             textAlign = Paint.Align.CENTER
         }
         for (k in 0 until hours) {
@@ -99,7 +120,7 @@ object WeekRenderer {
         }
 
         val boxP = Paint(Paint.ANTI_ALIAS_FLAG)
-        val r = 2.5f * d
+        val r = (if (st.rounded) 2.5f else 0f) * d
         val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = condensed }
 
         // --- egész napos sávok
@@ -110,7 +131,7 @@ object WeekRenderer {
                 boxP.color = ev.color
                 cv.drawRoundRect(x + 1f * d, y0, x + colW - 1f * d, y0 + adRowH - 1f * d, r, r, boxP)
                 tp.color = Colors.onColor(ev.color)
-                tp.textSize = 11.5f * d
+                tp.textSize = (st.eventSize - 1f) * d
                 cv.save()
                 cv.clipRect(x + 1f * d, y0, x + colW - 1f * d, y0 + adRowH - 1f * d)
                 cv.drawText(ev.title, x + 3f * d, y0 + adRowH - 4.5f * d, tp)
@@ -148,7 +169,7 @@ object WeekRenderer {
             }
             layoutColumns(blocks)
             for (b in blocks) {
-                tp.textSize = (if (b.cols > 2) 10.5f else 12.5f) * d
+                tp.textSize = (if (b.cols > 2) st.eventSize - 2f else st.eventSize) * d
                 val pad = 2.5f * d
                 val lineH = tp.fontSpacing
                 val y0 = top + (b.startMin - rangeStart) / 60f * hourH
@@ -216,6 +237,8 @@ object WeekRenderer {
         }
         return bmp
     }
+
+    private fun withAlpha(c: Int, a: Int): Int = (c and 0x00FFFFFF) or (a.coerceIn(0, 255) shl 24)
 
     private fun minutesOf(t: LocalDateTime, dayStart: LocalDateTime): Int =
         ChronoUnit.MINUTES.between(dayStart, t).toInt()

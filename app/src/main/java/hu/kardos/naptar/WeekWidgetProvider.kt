@@ -104,7 +104,7 @@ class WeekWidgetProvider : AppWidgetProvider() {
                     try {
                         val bmp = WeekRenderer.render(
                             (gridWDp * density).toInt(), (gridHDp * density).toInt(), density,
-                            weekStart, evs, sh, eh
+                            weekStart, evs, sh, eh, WidgetStyle.load(ctx)
                         )
                         rv.setImageViewBitmap(R.id.grid, bmp)
                         ok = true

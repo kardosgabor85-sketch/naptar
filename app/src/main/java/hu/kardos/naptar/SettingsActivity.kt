@@ -1,100 +1,265 @@
 package hu.kardos.naptar
 
 import android.app.Activity
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.NumberPicker
 import android.widget.ScrollView
 import android.widget.SeekBar
+import android.widget.Switch
 import android.widget.TextView
-import android.widget.Toast
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.temporal.TemporalAdjusters
 
 class SettingsActivity : Activity() {
 
+    private var st = WidgetStyle()
+    private var startHour = 8
+    private var endHour = 22
+    private var bgAlpha = 0
+    private lateinit var preview: ImageView
+    private lateinit var previewBox: LinearLayout
+    private var previewEvents: List<Ev> = emptyList()
+    private val weekStart: LocalDate = LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    private val d by lazy { resources.displayMetrics.density }
+    private fun dp(v: Int) = (v * d).toInt()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val d = resources.displayMetrics.density
-        fun dp(v: Int) = (v * d).toInt()
+        st = WidgetStyle.load(this)
+        startHour = Prefs.startHour(this)
+        endHour = Prefs.endHour(this)
+        bgAlpha = Prefs.bgAlpha(this)
+        previewEvents = CalendarRepo.events(this, weekStart, weekStart.plusDays(7))
+
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        // élő előnézet (fixen felül)
+        previewBox = LinearLayout(this).apply {
+            setBackgroundColor(0xFF0E1A2E.toInt())
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        preview = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY }
+        previewBox.addView(preview, LinearLayout.LayoutParams(-1, dp(250)))
+        root.addView(previewBox)
 
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(16), dp(20), dp(16))
+            setPadding(dp(20), dp(4), dp(20), dp(24))
         }
-        fun label(t: String) = TextView(this).apply {
-            text = t
-            textSize = 16f
-            setPadding(0, dp(18), 0, dp(6))
-        }
+        root.addView(ScrollView(this).apply { addView(col) }, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        col.addView(label("Widget órarács"))
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
-        val start = NumberPicker(this).apply {
-            minValue = 0; maxValue = 23; value = Prefs.startHour(this@SettingsActivity)
+        // --- órák
+        col.addView(header("Megjelenített órák"))
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        val sp = NumberPicker(this).apply {
+            minValue = 0; maxValue = 23; value = startHour
             setFormatter { String.format("%02d:00", it) }
         }
-        val end = NumberPicker(this).apply {
-            minValue = 1; maxValue = 24; value = Prefs.endHour(this@SettingsActivity)
+        val ep = NumberPicker(this).apply {
+            minValue = 1; maxValue = 24; value = endHour
             setFormatter { String.format("%02d:00", it) }
+        }
+        sp.setOnValueChangedListener { _, _, v ->
+            startHour = v
+            if (endHour <= v) { endHour = v + 1; ep.value = endHour }
+            changed()
+        }
+        ep.setOnValueChangedListener { _, _, v ->
+            endHour = v
+            if (v <= startHour) { startHour = v - 1; sp.value = startHour }
+            changed()
         }
         row.addView(TextView(this).apply { text = "kezdete  " })
-        row.addView(start)
+        row.addView(sp)
         row.addView(TextView(this).apply { text = "    vége  " })
-        row.addView(end)
+        row.addView(ep)
         col.addView(row)
 
-        val alphaLabel = label("")
-        col.addView(alphaLabel)
-        val seek = SeekBar(this).apply {
-            max = 255
-            progress = Prefs.bgAlpha(this@SettingsActivity)
-        }
-        fun updAlpha() {
-            alphaLabel.text = "Widget háttér sötétítése: ${seek.progress * 100 / 255}%"
-        }
-        updAlpha()
-        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) = updAlpha()
-            override fun onStartTrackingTouch(s: SeekBar?) {}
-            override fun onStopTrackingTouch(s: SeekBar?) {}
-        })
-        col.addView(seek)
+        // --- betűk
+        col.addView(header("Betűméret"))
+        col.addView(slider("Események", 8f, 16f, st.eventSize) { v -> st = st.copy(eventSize = v) })
+        col.addView(slider("Napok (fejléc)", 8f, 16f, st.headerSize) { v -> st = st.copy(headerSize = v) })
+        col.addView(slider("Órák", 7f, 14f, st.hourSize) { v -> st = st.copy(hourSize = v) })
+
+        // --- rács
+        col.addView(header("Rács"))
+        col.addView(percent("Rácsvonalak erőssége", st.grid, 60) { st = st.copy(grid = it) })
+        col.addView(switch("Vízszintes vonalak (órák)", st.hLines) { st = st.copy(hLines = it) })
+        col.addView(switch("Függőleges vonalak (napok)", st.vLines) { st = st.copy(vLines = it) })
+        col.addView(switch("Lekerekített eseményblokkok", st.rounded) { st = st.copy(rounded = it) })
+
+        // --- árnyalatok
+        col.addView(header("Árnyalatok"))
+        col.addView(percent("Zebracsíkozás (minden 2. óra)", st.zebra, 40) { st = st.copy(zebra = it) })
+        col.addView(percent("Hétvége kiemelése", st.weekend, 40) { st = st.copy(weekend = it) })
+        col.addView(label("Csíkozás és hétvége színe"))
+        col.addView(swatches(SHADES, st.zebraColor) { st = st.copy(zebraColor = it) })
+        col.addView(percent("Mai nap kiemelése", st.today, 70) { st = st.copy(today = it) })
+        col.addView(label("Mai nap színe"))
+        col.addView(swatches(TODAY_SHADES, st.todayColor) { st = st.copy(todayColor = it) })
+        col.addView(percent("Widget háttér sötétítése", bgAlpha * 100 / 255, 100) { bgAlpha = it * 255 / 100 })
+
+        col.addView(Button(this).apply {
+            text = "Alaphelyzet"
+            setOnClickListener {
+                st = WidgetStyle()
+                WidgetStyle.save(this@SettingsActivity, st)
+                recreate()
+            }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(20) })
 
         col.addView(TextView(this).apply {
-            text = "\nA naptárakat az app alján lévő fülekre koppintva rejtheted el vagy jelenítheted meg (az app és a widget is ezt követi)."
+            text = "\nA naptárakat az app alján lévő fülekre koppintva rejtheted el, hosszan nyomva színt adhatsz nekik."
             textSize = 14f
         })
 
         col.addView(Button(this).apply {
             text = "Színadatok vizsgálata (Üzleti Naptár)"
             setOnClickListener {
-                val txt = CalendarRepo.extendedDump(this@SettingsActivity, java.time.LocalDate.now().minusDays(7), 21)
-                val name = Prefs.extColorName(this@SettingsActivity)
+                val txt = CalendarRepo.extendedDump(this@SettingsActivity, LocalDate.now().minusDays(7), 21)
                 android.app.AlertDialog.Builder(this@SettingsActivity)
                     .setTitle("Rejtett eseménytulajdonságok")
-                    .setMessage((if (name != null) "Felismert színmező: $name\n\n" else "Színmezőt nem találtam.\n\n") + txt)
+                    .setMessage(txt)
                     .setPositiveButton("OK", null)
                     .show()
             }
-        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(24) })
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
 
         col.addView(Button(this).apply {
-            text = "Mentés"
-            setOnClickListener {
-                if (end.value <= start.value) {
-                    Toast.makeText(this@SettingsActivity, "A vége legyen később, mint a kezdete.", Toast.LENGTH_SHORT).show()
-                    return@setOnClickListener
-                }
-                Prefs.save(this@SettingsActivity, start.value, end.value, seek.progress)
-                WeekWidgetProvider.updateAll(this@SettingsActivity)
-                finish()
-            }
-        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(24) })
+            text = "Kész"
+            setOnClickListener { finish() }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
 
-        setContentView(ScrollView(this).apply { addView(col) })
+        setContentView(root)
+        preview.post { renderPreview() }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        WidgetStyle.save(this, st)
+        Prefs.save(this, startHour, endHour, bgAlpha)
+        WeekWidgetProvider.updateAll(this)
+    }
+
+    private fun changed() = renderPreview()
+
+    private fun renderPreview() {
+        val w = preview.width
+        val h = preview.height
+        if (w <= 0 || h <= 0) return
+        try {
+            preview.setImageBitmap(WeekRenderer.render(w, h, d, weekStart, previewEvents, startHour, endHour, st))
+            preview.setBackgroundColor(Color.argb(bgAlpha, 0, 0, 0))
+        } catch (e: Exception) {
+        }
+    }
+
+    // ---------- építőkockák ----------
+
+    private fun header(t: String) = TextView(this).apply {
+        text = t
+        textSize = 17f
+        setTextColor(0xFF8AB4F8.toInt())
+        setPadding(0, dp(22), 0, dp(4))
+    }
+
+    private fun label(t: String) = TextView(this).apply {
+        text = t
+        textSize = 15f
+        setPadding(0, dp(10), 0, dp(2))
+    }
+
+    /** Fél pontos lépésekben állítható méret. */
+    private fun slider(name: String, minV: Float, maxV: Float, cur: Float, set: (Float) -> Unit): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val lbl = label("")
+        val sb = SeekBar(this).apply {
+            max = ((maxV - minV) * 2).toInt()
+            progress = ((cur - minV) * 2).toInt().coerceIn(0, max)
+        }
+        fun value() = minV + sb.progress / 2f
+        fun upd() {
+            val v = value()
+            lbl.text = "$name: " + (if (v % 1f == 0f) v.toInt().toString() else v.toString())
+        }
+        upd()
+        sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                upd(); set(value()); changed()
+            }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {}
+        })
+        box.addView(lbl)
+        box.addView(sb)
+        return box
+    }
+
+    private fun percent(name: String, cur: Int, maxV: Int, set: (Int) -> Unit): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val lbl = label("")
+        val sb = SeekBar(this).apply { max = maxV; progress = cur.coerceIn(0, maxV) }
+        fun upd() { lbl.text = "$name: ${sb.progress}%" }
+        upd()
+        sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                upd(); set(p); changed()
+            }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {}
+        })
+        box.addView(lbl)
+        box.addView(sb)
+        return box
+    }
+
+    private fun switch(name: String, cur: Boolean, set: (Boolean) -> Unit) = Switch(this).apply {
+        text = name
+        textSize = 15f
+        isChecked = cur
+        setPadding(0, dp(10), 0, dp(10))
+        setOnCheckedChangeListener { _, v -> set(v); changed() }
+    }
+
+    private fun swatches(colors: IntArray, cur: Int, set: (Int) -> Unit): View {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val views = mutableListOf<View>()
+        fun bg(c: Int, sel: Boolean) = GradientDrawable().apply {
+            setColor(c)
+            cornerRadius = 6f * d
+            setStroke(if (sel) dp(3) else dp(1), if (sel) 0xFF8AB4F8.toInt() else 0x55FFFFFF)
+        }
+        for (c in colors) {
+            val v = View(this).apply {
+                background = bg(c, c == cur)
+                setOnClickListener {
+                    set(c)
+                    for ((i, vv) in views.withIndex()) vv.background = bg(colors[i], colors[i] == c)
+                    changed()
+                }
+            }
+            views += v
+            row.addView(v, LinearLayout.LayoutParams(0, dp(36), 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
+        }
+        return row
+    }
+
+    companion object {
+        private val SHADES = intArrayOf(
+            0xFFFFFFFF.toInt(), 0xFF000000.toInt(), 0xFF4A90E2.toInt(), 0xFF33B679.toInt(),
+            0xFFF6BF26.toInt(), 0xFF8E24AA.toInt(), 0xFFE67C73.toInt()
+        )
+        private val TODAY_SHADES = intArrayOf(
+            0xFF000000.toInt(), 0xFFFFFFFF.toInt(), 0xFF4A90E2.toInt(), 0xFF33B679.toInt(),
+            0xFFF6BF26.toInt(), 0xFF8E24AA.toInt(), 0xFFE67C73.toInt()
+        )
     }
 }
