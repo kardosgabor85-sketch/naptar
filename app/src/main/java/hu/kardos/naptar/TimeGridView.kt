@@ -79,9 +79,12 @@ class TimeGridView(ctx: Context) : View(ctx) {
     var onSwipe: ((Int) -> Unit)? = null
 
     private val d = resources.displayMetrics.density
-    private val hourH = 60f * d
+    private var hourH = 60f * d
+    private var fitStart = 8
+    private var fitEnd = 22
+    private var scrollH = 8f   // görgetés órában (a magasságtól független)
     private val labelW = 38f * d
-    private var scrollPx = 7.5f * 60f * d
+    private val scrollPx get() = scrollH * hourH
     private var pending: Pair<LocalDate, Int>? = null
     private val hits = mutableListOf<Pair<RectF, Ev>>()
 
@@ -107,8 +110,16 @@ class TimeGridView(ctx: Context) : View(ctx) {
         invalidate()
     }
 
+    /** A képernyőt kitöltő órasáv; a nézet erre az időszakra áll. */
+    fun fitHours(start: Int, end: Int) {
+        fitStart = start.coerceIn(0, 23)
+        fitEnd = end.coerceIn(fitStart + 1, 24)
+        scrollH = fitStart.toFloat()
+        invalidate()
+    }
+
     fun scrollToHour(h: Float) {
-        scrollPx = h * hourH
+        scrollH = h
         invalidate()
     }
 
@@ -137,8 +148,9 @@ class TimeGridView(ctx: Context) : View(ctx) {
         val adRows = allDayRows()
         val top = headerH + adRows * adRowH + (if (adRows > 0 || headerH > 0) 2f * d else 0f)
         val gridH = h - top
-        val maxScroll = maxOf(0f, 24 * hourH - gridH)
-        scrollPx = scrollPx.coerceIn(0f, maxScroll)
+        // a beállított órasáv (pl. 08–21) pont kitölti a képernyőt
+        hourH = maxOf(24f * d, gridH / (fitEnd - fitStart).coerceAtLeast(1))
+        scrollH = scrollH.coerceIn(0f, maxOf(0f, 24f - gridH / hourH))
 
         // fejléc
         if (headerH > 0 || adRows > 0) canvas.drawRect(0f, 0f, w, top, headBg)
@@ -261,7 +273,7 @@ class TimeGridView(ctx: Context) : View(ctx) {
 
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
             if (abs(dy) >= abs(dx)) {
-                scrollPx += dy
+                scrollH += dy / hourH
                 invalidate()
             }
             return true

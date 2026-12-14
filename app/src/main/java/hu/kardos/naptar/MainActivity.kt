@@ -82,6 +82,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (::timeGrid.isInitialized) timeGrid.fitHours(Prefs.startHour(this), Prefs.endHour(this))
         reload()
     }
 
@@ -296,7 +297,7 @@ class MainActivity : Activity() {
         gridBox.visibility = if (mode == 1) View.VISIBLE else View.GONE
         if (daysSeek.progress != gridDays - 1) daysSeek.progress = gridDays - 1
         if (mode == 1 && !scrolledOnce) {
-            timeGrid.scrollToHour(7.5f)
+            timeGrid.fitHours(Prefs.startHour(this), Prefs.endHour(this))
             scrolledOnce = true
         }
         reload()
