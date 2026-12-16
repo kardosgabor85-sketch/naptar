@@ -59,6 +59,7 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR), 1)
         }
         CalendarChangeJob.schedule(this)
+        Track.start(this)
     }
 
     override fun onNewIntent(intent: Intent) {

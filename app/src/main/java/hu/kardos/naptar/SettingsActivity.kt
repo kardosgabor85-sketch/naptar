@@ -122,6 +122,11 @@ class SettingsActivity : Activity() {
         })
 
         col.addView(Button(this).apply {
+            text = "📍 Pozíciókövetés (küldés szerverre)"
+            setOnClickListener { startActivity(android.content.Intent(this@SettingsActivity, TrackingActivity::class.java)) }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+
+        col.addView(Button(this).apply {
             text = "Színadatok vizsgálata (Üzleti Naptár)"
             setOnClickListener {
                 val txt = CalendarRepo.extendedDump(this@SettingsActivity, LocalDate.now().minusDays(7), 21)
