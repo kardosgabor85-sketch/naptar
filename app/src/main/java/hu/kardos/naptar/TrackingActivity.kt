@@ -39,6 +39,9 @@ class TrackingActivity : Activity() {
     private lateinit var checklist: LinearLayout
     private lateinit var status: TextView
     private val intervals = intArrayOf(1, 2, 5, 10, 15, 30, 60)
+    private val dists = intArrayOf(50, 100, 200, 500)
+    private lateinit var distSpinner: Spinner
+    private lateinit var motionSwitch: Switch
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -64,9 +67,9 @@ class TrackingActivity : Activity() {
         col.addView(status)
 
         col.addView(header("Szerver"))
-        urlEdit = edit("pl. http://192.168.1.10:5055", Track.url(this), InputType.TYPE_TEXT_VARIATION_URI)
+        urlEdit = edit("pl. https://blade85.ddns.net/pozicio", Track.url(this), InputType.TYPE_TEXT_VARIATION_URI)
         col.addView(urlEdit)
-        col.addView(small("Traccar esetén a szerver címe az 5055-ös porttal."))
+        col.addView(small("A jelenlét-bothoz: https://blade85.ddns.net/pozicio, formátum: JSON. Traccarhoz: http://szerver:5055."))
 
         col.addView(header("Formátum"))
         fmtGroup = RadioGroup(this)
@@ -81,16 +84,16 @@ class TrackingActivity : Activity() {
         fmtGroup.check(100 + Track.format(this))
         col.addView(fmtGroup)
 
-        col.addView(header("Eszközazonosító"))
+        col.addView(header("Eszközazonosító (a neved)"))
         devEdit = edit("", Track.deviceId(this), InputType.TYPE_CLASS_TEXT)
         col.addView(devEdit)
-        col.addView(small("Traccarban ezzel az azonosítóval vedd fel az eszközt."))
+        col.addView(small("A jelenlét-botnak a nevedet írd ide (pl. Gábor). Traccarban ezzel az azonosítóval vedd fel az eszközt."))
 
         col.addView(header("Token (opcionális)"))
         tokenEdit = edit("Authorization: Bearer …", Track.token(this), InputType.TYPE_CLASS_TEXT)
         col.addView(tokenEdit)
 
-        col.addView(header("Küldés gyakorisága"))
+        col.addView(header("Küldés gyakorisága (ha a szerver nem szabja meg)"))
         intSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(
                 this@TrackingActivity, android.R.layout.simple_spinner_dropdown_item,
@@ -99,6 +102,21 @@ class TrackingActivity : Activity() {
             setSelection(intervals.indexOf(Track.intervalMin(this@TrackingActivity)).coerceAtLeast(0))
         }
         col.addView(intSpinner)
+
+        col.addView(header("Akkukímélés"))
+        col.addView(small("Csak akkor küld, ha ennél többet mozdult (közben 20–30 percenként életjelet ad):"))
+        distSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@TrackingActivity, android.R.layout.simple_spinner_dropdown_item, dists.map { "$it m" })
+            setSelection(dists.indexOf(Track.minDist(this@TrackingActivity)).coerceAtLeast(0))
+        }
+        col.addView(distSpinner)
+        motionSwitch = Switch(this).apply {
+            text = "Mozgásérzékelés: álló helyzetben ne mérjen"
+            textSize = 15f
+            isChecked = Track.motion(this@TrackingActivity)
+            setPadding(0, dp(10), 0, dp(10))
+        }
+        col.addView(motionSwitch)
 
         col.addView(Button(this).apply {
             text = "Mentés"
@@ -134,6 +152,9 @@ class TrackingActivity : Activity() {
         Track.save(
             this, onSwitch.isChecked, urlEdit.text.toString(), fmt, interval,
             tokenEdit.text.toString(), devEdit.text.toString()
+        )
+        Track.saveMotion(
+            this, dists[distSpinner.selectedItemPosition.coerceIn(0, dists.size - 1)], motionSwitch.isChecked
         )
         if (onSwitch.isChecked) Track.start(this)
         refresh()
@@ -242,7 +263,8 @@ class TrackingActivity : Activity() {
         val q = Track.queued(this)
         status.text = (if (Track.enabled(this)) (if (running) "● Fut" else "○ Bekapcsolva, de most nem fut (az őrkutya újraindítja)") else "Kikapcsolva") +
             (if (last.isNotBlank()) "\nUtolsó: $last" else "") +
-            (if (q > 0) "\nKüldésre vár: $q pozíció" else "")
+            (if (q > 0) "\nKüldésre vár: $q pozíció" else "") +
+            (if (Track.serverNext(this) > 0) "\nA szerver kérése: ${Track.serverNext(this)} mp-enként" else "")
 
         checklist.removeAllViews()
         checkRow("Helyengedély", Track.hasLocation(this)) { askLocation() }
@@ -254,6 +276,13 @@ class TrackingActivity : Activity() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         ) { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 12) }
         checkRow("Akkumulátor-optimalizálás kikapcsolva", Track.batteryExempt(this)) { openBatterySettings() }
+        if (Build.VERSION.SDK_INT >= 31) checkRow("Pontos ébresztés (időben küldjön alvó telefonról is)", Track.canExact(this)) {
+            try {
+                startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
+            } catch (e: Exception) {
+                openAppDetails()
+            }
+        }
         checkRow("Xiaomi: automatikus indítás engedélyezése", null) { openAutostart() }
         checkRow("Xiaomi: Akkumulátorkímélő → „Nincs korlátozás”", null) { openAppDetails() }
     }

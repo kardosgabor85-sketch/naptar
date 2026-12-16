@@ -13,6 +13,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.hardware.Sensor
+import android.hardware.SensorManager
+import android.hardware.TriggerEvent
+import android.hardware.TriggerEventListener
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -66,7 +70,7 @@ object Track {
 
     fun enabled(c: Context) = sp(c).getBoolean("on", false)
     fun url(c: Context) = sp(c).getString("url", "") ?: ""
-    fun format(c: Context) = sp(c).getInt("fmt", FMT_TRACCAR)
+    fun format(c: Context) = sp(c).getInt("fmt", FMT_JSON)
     fun intervalMin(c: Context) = sp(c).getInt("int", 5)
     fun intervalMs(c: Context) = intervalMin(c) * 60_000L
     fun token(c: Context) = sp(c).getString("token", "") ?: ""
@@ -82,6 +86,32 @@ object Track {
         sp(c).edit().putBoolean("on", on).putString("url", url.trim()).putInt("fmt", fmt)
             .putInt("int", interval).putString("token", token.trim()).putString("dev", dev.trim()).apply()
     }
+
+    /** A szerver által kért következő küldés (mp), ha friss; különben a beállított időköz. */
+    fun nextMs(c: Context): Long {
+        val p = sp(c)
+        val s = p.getInt("srvNext", 0)
+        val at = p.getLong("srvAt", 0L)
+        return if (s > 0 && System.currentTimeMillis() - at < 6 * 3600_000L) s * 1000L else intervalMs(c)
+    }
+
+    fun serverNext(c: Context) = sp(c).getInt("srvNext", 0)
+
+    private fun parseServerReply(c: Context, body: String) {
+        val m = Regex("\"kovetkezo\"\\s*:\\s*(\\d+)").find(body) ?: return
+        val v = m.groupValues[1].toIntOrNull() ?: return
+        sp(c).edit().putInt("srvNext", v.coerceIn(10, 7200)).putLong("srvAt", System.currentTimeMillis()).apply()
+    }
+
+    /** Sugár-szűrő (m): ennél kisebb elmozdulásnál nem küld, csak életjelet. */
+    fun minDist(c: Context) = sp(c).getInt("minDist", 100)
+    /** Mozgásérzékelés: álló helyzetben nem mér. */
+    fun motion(c: Context) = sp(c).getBoolean("motion", true)
+    fun saveMotion(c: Context, minDist: Int, motion: Boolean) {
+        sp(c).edit().putInt("minDist", minDist).putBoolean("motion", motion).apply()
+    }
+    /** Életjel álló helyzetben (ms): legalább 20 perc, vagy amit a szerver kér, ha az ritkább. */
+    fun heartbeatMs(c: Context) = maxOf(20 * 60_000L, nextMs(c))
 
     fun lastSent(c: Context) = sp(c).getLong("lastSent", 0L)
     fun lastResult(c: Context) = sp(c).getString("lastRes", "") ?: ""
@@ -186,6 +216,7 @@ object Track {
             ""
         }
         conn.disconnect()
+        if (code in 200..299) parseServerReply(c, txt)
         return (code in 200..299) to ("HTTP $code" + if (txt.isNotBlank()) " " + txt.trim().take(60) else "")
     }
 
@@ -215,12 +246,32 @@ object Track {
         c.stopService(Intent(c, TrackService::class.java))
         val am = c.getSystemService(AlarmManager::class.java)
         am.cancel(watchdogIntent(c))
+        am.cancel(tickIntent(c))
     }
 
     private fun watchdogIntent(c: Context) = PendingIntent.getBroadcast(
         c, 4711, Intent(c, TrackWatchdog::class.java),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
+
+    private fun tickIntent(c: Context) = PendingIntent.getBroadcast(
+        c, 4712, Intent(c, TrackWatchdog::class.java).setAction(TrackWatchdog.ACTION_TICK),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    fun canExact(c: Context) = Build.VERSION.SDK_INT < 31 || c.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+
+    /** A következő küldés ébresztője (pontos, ha engedélyezett; különben a rendszer csoportosítja). */
+    fun scheduleTick(c: Context, delayMs: Long) {
+        if (!enabled(c)) return
+        try {
+            val am = c.getSystemService(AlarmManager::class.java)
+            val at = System.currentTimeMillis() + delayMs
+            if (canExact(c)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, tickIntent(c))
+            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, tickIntent(c))
+        } catch (e: Exception) {
+        }
+    }
 
     fun scheduleWatchdog(c: Context, delayMs: Long = 15 * 60_000L) {
         if (!enabled(c)) return
@@ -244,7 +295,11 @@ object Track {
     }
 }
 
-/** Előtérszolgáltatás: helyfrissítések + időzített küldés. */
+/**
+ * Előtérszolgáltatás. Hálózati hely (Wi-Fi/cella) folyamatosan, ritkán – ez alig fogyaszt;
+ * GPS csak küldéskor, és csak ha a hálózati hely nem elég pontos. A küldés gyakoriságát a szerver
+ * válasza ("kovetkezo") szabja meg, az ébresztést AlarmManager adja (alvó telefonnál is).
+ */
 class TrackService : Service() {
 
     private val exec = Executors.newSingleThreadExecutor()
@@ -252,8 +307,30 @@ class TrackService : Service() {
     private var best: Location? = null
     private var lastSendAt = 0L
     private var lm: LocationManager? = null
+    private var gpsWaiting = false
+    private var currentMinTime = 0L
+    private var lastSentLoc: Location? = null
+    private var lastRealSendAt = 0L
+    private var stillCount = 0
+    private var stationary = false
+    private var pendingForce = false
+    private var sensors: SensorManager? = null
 
-    private val listener = object : LocationListener {
+    private val motionTrigger = object : TriggerEventListener() {
+        override fun onTrigger(event: TriggerEvent?) {
+            handler.post {
+                stationary = false
+                stillCount = 0
+                currentMinTime = 0L
+                requestNetworkUpdates()
+                lastSendAt = 0L          // most azonnal mérjen
+                notifyState()
+                due(force = false)
+            }
+        }
+    }
+
+    private val netListener = object : LocationListener {
         override fun onLocationChanged(location: Location) = onFix(location)
         override fun onProviderEnabled(provider: String) {}
         override fun onProviderDisabled(provider: String) {}
@@ -261,12 +338,18 @@ class TrackService : Service() {
         override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
     }
 
-    private val tick = object : Runnable {
-        override fun run() {
-            maybeSend(force = false)
-            handler.postDelayed(this, Track.intervalMs(this@TrackService).coerceAtLeast(30_000L))
+    private val gpsListener = object : LocationListener {
+        override fun onLocationChanged(location: Location) {
+            onFix(location)
+            if (gpsWaiting && location.accuracy <= GOOD_ACC) finishGps()
         }
+        override fun onProviderEnabled(provider: String) {}
+        override fun onProviderDisabled(provider: String) { if (gpsWaiting) finishGps() }
+        @Deprecated("régi API")
+        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
     }
+
+    private val gpsTimeout = Runnable { if (gpsWaiting) finishGps() }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -274,6 +357,7 @@ class TrackService : Service() {
         super.onCreate()
         running = true
         lm = getSystemService(LocationManager::class.java)
+        sensors = getSystemService(SensorManager::class.java)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -283,11 +367,12 @@ class TrackService : Service() {
         if (!Track.enabled(this)) {
             stopSelf(); return START_NOT_STICKY
         }
-        requestUpdates()
-        handler.removeCallbacks(tick)
-        handler.postDelayed(tick, 20_000L)
+        requestNetworkUpdates()
         Track.scheduleWatchdog(this)
-        if (intent?.action == ACTION_SEND_NOW) maybeSend(force = true)
+        when (intent?.action) {
+            ACTION_SEND_NOW -> due(force = true)
+            else -> due(force = lastSendAt == 0L)
+        }
         return START_STICKY
     }
 
@@ -314,73 +399,200 @@ class TrackService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val res = Track.lastResult(this)
+        val next = Track.nextMs(this) / 1000
+        val koz = if (next >= 60) "${next / 60} percenként" else "${next} mp múlva"
         return Notification.Builder(this, CH)
             .setSmallIcon(R.drawable.ic_location)
-            .setContentTitle("Pozíciókövetés aktív (${Track.intervalMin(this)} percenként)")
+            .setContentTitle(if (stationary) "Pozíciókövetés: áll, mozgásra vár" else "Pozíciókövetés aktív ($koz)")
             .setContentText(if (res.isBlank()) "Még nem volt küldés" else res)
             .setOngoing(true)
             .setContentIntent(pi)
             .build()
     }
 
-    @SuppressLint("MissingPermission")
-    private fun requestUpdates() {
-        val m = lm ?: return
-        if (!Track.hasLocation(this)) return
+    private fun notifyState() {
         try {
-            m.removeUpdates(listener)
+            getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification())
         } catch (e: Exception) {
         }
-        val minTime = (Track.intervalMs(this) / 2).coerceIn(10_000L, 300_000L)
-        for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
-            try {
-                if (m.isProviderEnabled(p)) m.requestLocationUpdates(p, minTime, 0f, listener, Looper.getMainLooper())
-            } catch (e: Exception) {
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun requestNetworkUpdates() {
+        if (stationary) return
+        val m = lm ?: return
+        if (!Track.hasLocation(this)) return
+        val minTime = (Track.nextMs(this) / 2).coerceIn(30_000L, 600_000L)
+        if (minTime == currentMinTime) return
+        currentMinTime = minTime
+        try {
+            m.removeUpdates(netListener)
+        } catch (e: Exception) {
+        }
+        try {
+            if (m.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                m.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, minTime, 0f, netListener, Looper.getMainLooper())
             }
+        } catch (e: Exception) {
+        }
+        try {
+            // passzív: más appok (pl. térkép) által kért helyeket is felhasználjuk, ingyen
+            m.requestLocationUpdates(LocationManager.PASSIVE_PROVIDER, 30_000L, 0f, netListener, Looper.getMainLooper())
+        } catch (e: Exception) {
         }
     }
 
     private fun onFix(l: Location) {
         val b = best
-        if (b == null || l.time > b.time + 30_000 || l.accuracy <= b.accuracy || l.time - b.time > 0 && l.accuracy < 100) best = l
-        maybeSend(force = false)
+        val now = System.currentTimeMillis()
+        val bStale = b == null || now - b.time > 5 * 60_000L
+        if (bStale || l.accuracy <= b!!.accuracy || l.time - b.time > 60_000L) best = l
     }
 
-    private fun maybeSend(force: Boolean) {
+    /** Esedékes-e a küldés; ha igen, pontos-e a hely, kell-e GPS. */
+    private fun due(force: Boolean) {
         val now = SystemClock.elapsedRealtime()
-        val interval = Track.intervalMs(this)
-        if (!force && lastSendAt != 0L && now - lastSendAt < interval - 15_000L) return
-        val l = best ?: Track.lastKnown(this) ?: return
-        lastSendAt = now
-        best = null
+        val urgent = Track.nextMs(this) < 60_000L   // a szerver azonnali helyet kért (!GPS <név>)
+        if (stationary && !force && !urgent) {
+            // áll a telefon: nem mérünk, csak életjelet küldünk az utolsó helyről
+            val since = now - lastRealSendAt
+            val hb = Track.heartbeatMs(this)
+            if (since >= hb - 15_000L) {
+                val l = lastSentLoc ?: Track.lastKnown(this)
+                if (l != null) { send(l); return }
+            } else {
+                Track.scheduleTick(this, hb - since)
+                return
+            }
+        }
+        val interval = Track.nextMs(this)
+        if (!force && !urgent && lastSendAt != 0L && now - lastSendAt < interval - 15_000L) {
+            Track.scheduleTick(this, interval - (now - lastSendAt))
+            return
+        }
+        if (gpsWaiting) return
+        pendingForce = force || urgent
+        val b = best ?: Track.lastKnown(this)
+        val fresh = b != null && System.currentTimeMillis() - b.time < 3 * 60_000L
+        if (fresh && b!!.accuracy <= GOOD_ACC) {
+            deliver(b)
+        } else {
+            startGps()
+        }
+    }
+
+    /** Sugár-szűrő: csak elmozdulásnál (vagy életjelként) küld; két álló mérés után mozgásra vár. */
+    private fun deliver(l: Location) {
+        val now = SystemClock.elapsedRealtime()
+        val last = lastSentLoc
+        val radius = maxOf(Track.minDist(this).toFloat(), minOf(l.accuracy, 300f))
+        val moved = last == null || l.distanceTo(last) > radius
+        val heartbeatDue = now - lastRealSendAt >= Track.heartbeatMs(this) - 15_000L
+        if (!pendingForce && !moved && !heartbeatDue) {
+            lastSendAt = now
+            stillCount++
+            if (stillCount >= 2 && Track.motion(this)) enterStationary()
+            Track.scheduleTick(this, if (stationary) Track.heartbeatMs(this) - (now - lastRealSendAt) else Track.nextMs(this))
+            return
+        }
+        if (moved) stillCount = 0
+        send(l)
+    }
+
+    private fun enterStationary() {
+        if (stationary) return
+        val sm = sensors ?: return
+        val sensor = sm.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION) ?: return   // nincs ilyen érzékelő: marad a sugár-szűrő
+        try {
+            if (!sm.requestTriggerSensor(motionTrigger, sensor)) return
+        } catch (e: Exception) {
+            return
+        }
+        stationary = true
+        currentMinTime = 0L
+        try {
+            lm?.removeUpdates(netListener)
+        } catch (e: Exception) {
+        }
+        notifyState()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startGps() {
+        val m = lm ?: return
+        try {
+            if (!m.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                finishGps(); return
+            }
+            gpsWaiting = true
+            acquireWake(70_000L)
+            m.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, gpsListener, Looper.getMainLooper())
+            handler.postDelayed(gpsTimeout, GPS_TIMEOUT)
+        } catch (e: Exception) {
+            finishGps()
+        }
+    }
+
+    private fun finishGps() {
+        gpsWaiting = false
+        handler.removeCallbacks(gpsTimeout)
+        try {
+            lm?.removeUpdates(gpsListener)
+        } catch (e: Exception) {
+        }
+        val l = best ?: Track.lastKnown(this)
+        if (l != null) deliver(l) else Track.scheduleTick(this, 60_000L)
+    }
+
+    private var wl: PowerManager.WakeLock? = null
+
+    private fun acquireWake(ms: Long) {
+        try {
+            val w = wl ?: getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "naptar:track").also { it.setReferenceCounted(false); wl = it }
+            w.acquire(ms)
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun send(l: Location) {
+        lastSendAt = SystemClock.elapsedRealtime()
+        lastRealSendAt = lastSendAt
+        lastSentLoc = l
+        pendingForce = false
         val fx = Fix.of(this, l)
-        val pm = getSystemService(PowerManager::class.java)
-        val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "naptar:track")
-        wl.acquire(60_000L)
+        acquireWake(60_000L)
         exec.execute {
             try {
                 Track.enqueue(this, fx)
                 Track.flush(this)
                 getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification())
             } finally {
-                if (wl.isHeld) wl.release()
+                handler.post {
+                    // a szerver válasza alapján: következő ébresztés + a hálózati hely ritmusa
+                    Track.scheduleTick(this, if (stationary) Track.heartbeatMs(this) else Track.nextMs(this))
+                    requestNetworkUpdates()
+                }
+                try { wl?.release() } catch (e: Exception) {}
             }
         }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        // ha a felhasználó/rendszer kisöpri az appot, hamar újraindítjuk
         Track.scheduleWatchdog(this, 5_000L)
     }
 
     override fun onDestroy() {
         running = false
-        handler.removeCallbacks(tick)
+        handler.removeCallbacksAndMessages(null)
         try {
-            lm?.removeUpdates(listener)
+            lm?.removeUpdates(netListener)
+            lm?.removeUpdates(gpsListener)
         } catch (e: Exception) {
         }
+        try { wl?.release() } catch (e: Exception) {}
+        try { sensors?.cancelTriggerSensor(motionTrigger, sensors?.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION)) } catch (e: Exception) {}
         if (Track.enabled(this)) Track.scheduleWatchdog(this, 60_000L)
         super.onDestroy()
     }
@@ -389,19 +601,28 @@ class TrackService : Service() {
         const val CH = "track"
         const val NOTIF_ID = 77
         const val ACTION_SEND_NOW = "hu.kardos.naptar.SEND_NOW"
+        const val ACTION_TICK = "hu.kardos.naptar.TICK"
+        private const val GOOD_ACC = 150f        // m: ennél pontosabb hálózati hely elég, nem kell GPS
+        private const val GPS_TIMEOUT = 45_000L  // ms: ennyit vár a GPS-re
 
         @Volatile
         var running = false
     }
 }
 
-/** Őrkutya: újraindítja a szolgáltatást, ha a rendszer leállította. */
+/** Őrkutya és küldési ébresztő: újraindítja a szolgáltatást, ha a rendszer leállította. */
 class TrackWatchdog : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) {
         if (!Track.enabled(c)) return
+        if (intent.action == ACTION_TICK && TrackService.running) {
+            try {
+                c.startForegroundService(Intent(c, TrackService::class.java).setAction(TrackService.ACTION_TICK))
+            } catch (e: Exception) {
+            }
+            return
+        }
         if (!TrackService.running) {
             Track.start(c)
-            // ha az indítás nem sikerült, legalább az utolsó ismert pozíciót küldjük el
             if (!TrackService.running) {
                 val l = Track.lastKnown(c)
                 if (l != null) {
@@ -418,6 +639,10 @@ class TrackWatchdog : BroadcastReceiver() {
             }
         }
         Track.scheduleWatchdog(c)
+    }
+
+    companion object {
+        const val ACTION_TICK = "hu.kardos.naptar.WD_TICK"
     }
 }
 
