@@ -183,7 +183,7 @@ object Track {
                     val iso = Instant.ofEpochMilli(fx.time).atZone(ZoneId.systemDefault()).toOffsetDateTime().toString()
                     val body = "{\"id\":\"${id.replace("\"", "")}\",\"lat\":${fx.lat},\"lon\":${fx.lon},\"acc\":${fx.acc}," +
                         "\"alt\":${fx.alt},\"speed\":${fx.speed},\"bearing\":${fx.bearing},\"batt\":${fx.batt}," +
-                        "\"time\":\"$iso\",\"ts\":${fx.time / 1000}}"
+                        "\"time\":\"$iso\",\"ts\":${fx.time / 1000},\"kuldve\":${System.currentTimeMillis() / 1000}}"
                     http(c, "POST", base, body)
                 }
                 FMT_GET -> http(c, "GET", base + sep + q, null)
