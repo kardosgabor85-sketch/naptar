@@ -353,9 +353,15 @@ class TrackService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /** Az értesítés újrarajzolása (pl. új esemény / friss időjárás). */
+    fun refreshNotif() {
+        handler.post { notifyState() }
+    }
+
     override fun onCreate() {
         super.onCreate()
         running = true
+        instance = this
         lm = getSystemService(LocationManager::class.java)
         sensors = getSystemService(SensorManager::class.java)
     }
@@ -369,6 +375,7 @@ class TrackService : Service() {
         }
         requestNetworkUpdates()
         Track.scheduleWatchdog(this)
+        try { getSystemService(NotificationManager::class.java).cancel(Info.NOTIF_ID) } catch (e: Exception) {}
         when (intent?.action) {
             ACTION_SEND_NOW -> due(force = true)
             else -> due(force = lastSendAt == 0L)
@@ -398,6 +405,19 @@ class TrackService : Service() {
             this, 1, Intent(this, TrackingActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val info = try { Info.content(this) } catch (e: Exception) { null }
+        if (info != null) {
+            // a beállított tömör info (esemény / időjárás) – a helyküldésről nem ír semmit
+            return Notification.Builder(this, CH)
+                .setSmallIcon(Info.iconRes(this))
+                .setContentTitle(info.first)
+                .setContentText(info.second)
+                .setOngoing(true)
+                .setShowWhen(false)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(Info.openAppIntent(this))
+                .build()
+        }
         val res = Track.lastResult(this)
         val next = Track.nextMs(this) / 1000
         val koz = if (next >= 60) "${next / 60} percenként" else "${next} mp múlva"
@@ -406,6 +426,8 @@ class TrackService : Service() {
             .setContentTitle(if (stationary) "Pozíciókövetés: áll, mozgásra vár" else "Pozíciókövetés aktív ($koz)")
             .setContentText(if (res.isBlank()) "Még nem volt küldés" else res)
             .setOngoing(true)
+            .setShowWhen(false)
+            .setOnlyAlertOnce(true)
             .setContentIntent(pi)
             .build()
     }
@@ -585,6 +607,7 @@ class TrackService : Service() {
 
     override fun onDestroy() {
         running = false
+        instance = null
         handler.removeCallbacksAndMessages(null)
         try {
             lm?.removeUpdates(netListener)
@@ -594,6 +617,7 @@ class TrackService : Service() {
         try { wl?.release() } catch (e: Exception) {}
         try { sensors?.cancelTriggerSensor(motionTrigger, sensors?.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION)) } catch (e: Exception) {}
         if (Track.enabled(this)) Track.scheduleWatchdog(this, 60_000L)
+        Info.updateAsync(this)
         super.onDestroy()
     }
 
@@ -607,6 +631,9 @@ class TrackService : Service() {
 
         @Volatile
         var running = false
+
+        @Volatile
+        var instance: TrackService? = null
     }
 }
 
@@ -651,5 +678,6 @@ class TrackBoot : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) {
         if (Track.enabled(c)) Track.start(c)
         CalendarChangeJob.schedule(c)
+        Info.updateAsync(c)
     }
 }

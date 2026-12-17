@@ -116,10 +116,47 @@ class SettingsActivity : Activity() {
             }
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(20) })
 
+        // --- értesítési sáv
+        col.addView(header("Értesítési sáv"))
         col.addView(TextView(this).apply {
-            text = "\nA naptárakat az app alján lévő fülekre koppintva rejtheted el, hosszan nyomva színt adhatsz nekik."
+            text = "Mit mutasson tömören az állandó értesítés (GPS-t nem használ; ha fut a helyküldés, annak az értesítésében jelenik meg):"
             textSize = 14f
         })
+        val rg = android.widget.RadioGroup(this)
+        for ((i, n) in Info.modeNames.withIndex()) {
+            rg.addView(android.widget.RadioButton(this).apply { text = n; id = 300 + i; textSize = 15f })
+        }
+        rg.check(300 + Info.mode(this))
+        rg.setOnCheckedChangeListener { _, id ->
+            Info.setMode(this, id - 300)
+            if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 21)
+            Info.updateAsync(this)
+        }
+        col.addView(rg)
+
+        // --- alsó sor naptárai
+        col.addView(header("Alsó sor naptárai"))
+        col.addView(TextView(this).apply {
+            text = "Melyik naptár fülei legyenek az app alján (koppintás = elrejt/megjelenít, hosszan nyomva = szín):"
+            textSize = 14f
+        })
+        val allCals = CalendarRepo.calendars(this)
+        val chosen = (Prefs.tabCals(this) ?: allCals.map { it.id }.toSet()).toMutableSet()
+        for (cal in allCals) {
+            col.addView(android.widget.CheckBox(this).apply {
+                text = cal.name + if (cal.account.isNotBlank() && cal.account != cal.name) "  (${cal.account})" else ""
+                textSize = 15f
+                isChecked = cal.id in chosen
+                buttonTintList = android.content.res.ColorStateList.valueOf(cal.color)
+                setOnCheckedChangeListener { _, v ->
+                    if (v) chosen.add(cal.id) else chosen.remove(cal.id)
+                    Prefs.setTabCals(this@SettingsActivity, if (chosen.size == allCals.size) null else chosen.toSet())
+                }
+            })
+        }
+        if (allCals.isEmpty()) col.addView(TextView(this).apply { text = "(nincs naptár-hozzáférés)" })
 
         col.addView(Button(this).apply {
             text = "📍 Pozíciókövetés (küldés szerverre)"

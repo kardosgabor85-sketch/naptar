@@ -50,6 +50,17 @@ object Prefs {
         sp(c).edit().putStringSet("hidden", s.map { it.toString() }.toSet()).apply()
     }
 
+    /** Az alsó sorban megjelenő naptárak; null = mind. */
+    fun tabCals(c: Context): Set<Long>? =
+        if (!sp(c).contains("tabCals")) null
+        else (sp(c).getStringSet("tabCals", emptySet()) ?: emptySet()).mapNotNull { it.toLongOrNull() }.toSet()
+
+    fun setTabCals(c: Context, s: Set<Long>?) {
+        val e = sp(c).edit()
+        if (s == null) e.remove("tabCals") else e.putStringSet("tabCals", s.map { it.toString() }.toSet())
+        e.apply()
+    }
+
     fun startHour(c: Context) = sp(c).getInt("startHour", 8)
     fun endHour(c: Context) = sp(c).getInt("endHour", 22)
     fun bgAlpha(c: Context) = sp(c).getInt("bgAlpha", 0)

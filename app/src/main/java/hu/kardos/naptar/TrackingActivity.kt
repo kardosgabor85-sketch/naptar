@@ -67,9 +67,9 @@ class TrackingActivity : Activity() {
         col.addView(status)
 
         col.addView(header("Szerver"))
-        urlEdit = edit("pl. https://blade85.ddns.net/pozicio", Track.url(this), InputType.TYPE_TEXT_VARIATION_URI)
+        urlEdit = edit("pl. https://valami.hu/pozicio", Track.url(this), InputType.TYPE_TEXT_VARIATION_URI)
         col.addView(urlEdit)
-        col.addView(small("A jelenlét-bothoz: https://blade85.ddns.net/pozicio, formátum: JSON. Traccarhoz: http://szerver:5055."))
+        col.addView(small("Pl. https://valami.hu/pozicio (a jelenlét-bothoz JSON formátummal). Traccarhoz: http://szerver:5055."))
 
         col.addView(header("Formátum"))
         fmtGroup = RadioGroup(this)

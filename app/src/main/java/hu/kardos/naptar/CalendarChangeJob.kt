@@ -13,6 +13,7 @@ class CalendarChangeJob : JobService() {
 
     override fun onStartJob(params: JobParameters?): Boolean {
         WeekWidgetProvider.updateAll(applicationContext)
+        Info.updateAsync(applicationContext)
         schedule(applicationContext)
         return false
     }

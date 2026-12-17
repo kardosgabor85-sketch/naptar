@@ -60,6 +60,7 @@ class MainActivity : Activity() {
         }
         CalendarChangeJob.schedule(this)
         Track.start(this)
+        Info.updateAsync(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -250,7 +251,9 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(-2, -1))
             return
         }
+        val shown = Prefs.tabCals(this)
         for (cal in cals) {
+            if (shown != null && cal.id !in shown) continue
             val isHidden = cal.id in hidden
             val tab = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL

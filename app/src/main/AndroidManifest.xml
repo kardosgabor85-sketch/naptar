@@ -89,6 +89,10 @@
             android:foregroundServiceType="location" />
 
         <receiver
+            android:name=".InfoReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".TrackWatchdog"
             android:exported="false" />
 
