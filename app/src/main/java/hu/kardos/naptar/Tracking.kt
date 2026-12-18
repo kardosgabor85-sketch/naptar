@@ -229,6 +229,13 @@ object Track {
     fun hasBackground(c: Context) = Build.VERSION.SDK_INT < 29 ||
         c.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
 
+    /** Van-e hálózati (Wi-Fi/cella) helymeghatározás: a "Google helymeghatározás pontossága" kell hozzá. */
+    fun networkLocation(c: Context): Boolean = try {
+        c.getSystemService(LocationManager::class.java).isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+    } catch (e: Exception) {
+        false
+    }
+
     fun batteryExempt(c: Context) =
         (c.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(c.packageName)
 
@@ -308,6 +315,7 @@ class TrackService : Service() {
     private var lastSendAt = 0L
     private var lm: LocationManager? = null
     private var gpsWaiting = false
+    private var networkOk = true
     private var currentMinTime = 0L
     private var lastSentLoc: Location? = null
     private var lastRealSendAt = 0L
@@ -451,12 +459,25 @@ class TrackService : Service() {
             m.removeUpdates(netListener)
         } catch (e: Exception) {
         }
+        // "fused" (Android 12+): Wi-Fi + cella + GPS okosan kombinálva, épületben is ad helyet
+        var ok = false
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                if (m.allProviders.contains(LocationManager.FUSED_PROVIDER)) {
+                    m.requestLocationUpdates(LocationManager.FUSED_PROVIDER, minTime, 0f, netListener, Looper.getMainLooper())
+                    ok = true
+                }
+            } catch (e: Exception) {
+            }
+        }
         try {
             if (m.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                 m.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, minTime, 0f, netListener, Looper.getMainLooper())
+                ok = true
             }
         } catch (e: Exception) {
         }
+        networkOk = ok
         try {
             // passzív: más appok (pl. térkép) által kért helyeket is felhasználjuk, ingyen
             m.requestLocationUpdates(LocationManager.PASSIVE_PROVIDER, 30_000L, 0f, netListener, Looper.getMainLooper())
@@ -543,12 +564,20 @@ class TrackService : Service() {
     private fun startGps() {
         val m = lm ?: return
         try {
-            if (!m.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+            if (!m.isProviderEnabled(LocationManager.GPS_PROVIDER) && !networkOk) {
                 finishGps(); return
             }
             gpsWaiting = true
             acquireWake(70_000L)
             m.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, gpsListener, Looper.getMainLooper())
+            // közben azonnali hálózati/fused helyet is kérünk (épületben ez szokott sikerülni)
+            for (p in listOf("fused", LocationManager.NETWORK_PROVIDER)) {
+                try {
+                    if (m.allProviders.contains(p) && (p == "fused" || m.isProviderEnabled(p)))
+                        m.requestLocationUpdates(p, 1000L, 0f, gpsListener, Looper.getMainLooper())
+                } catch (e: Exception) {
+                }
+            }
             handler.postDelayed(gpsTimeout, GPS_TIMEOUT)
         } catch (e: Exception) {
             finishGps()
@@ -627,7 +656,7 @@ class TrackService : Service() {
         const val ACTION_SEND_NOW = "hu.kardos.naptar.SEND_NOW"
         const val ACTION_TICK = "hu.kardos.naptar.TICK"
         private const val GOOD_ACC = 150f        // m: ennél pontosabb hálózati hely elég, nem kell GPS
-        private const val GPS_TIMEOUT = 45_000L  // ms: ennyit vár a GPS-re
+        private const val GPS_TIMEOUT = 60_000L  // ms: ennyit vár friss helyre
 
         @Volatile
         var running = false

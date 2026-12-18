@@ -275,6 +275,13 @@ class TrackingActivity : Activity() {
             "Értesítések (a futás jelzéséhez)",
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         ) { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 12) }
+        checkRow("Hálózati hely (Google helymeghatározás pontossága) – épületben is friss hely", Track.networkLocation(this)) {
+            try {
+                startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+            } catch (e: Exception) {
+                openAppDetails()
+            }
+        }
         checkRow("Akkumulátor-optimalizálás kikapcsolva", Track.batteryExempt(this)) { openBatterySettings() }
         if (Build.VERSION.SDK_INT >= 31) checkRow("Pontos ébresztés (időben küldjön alvó telefonról is)", Track.canExact(this)) {
             try {
