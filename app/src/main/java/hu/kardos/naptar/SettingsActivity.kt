@@ -48,13 +48,25 @@ class SettingsActivity : Activity() {
         }
         preview = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY }
         previewBox.addView(preview, LinearLayout.LayoutParams(-1, dp(250)))
-        root.addView(previewBox)
-
-        val col = LinearLayout(this).apply {
+        // fülek: Widget | Naptár | Értesítés | Automatika
+        fun newTab() = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(4), dp(20), dp(24))
         }
-        root.addView(ScrollView(this).apply { addView(col) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        val tWidget = newTab()
+        val tCal = newTab()
+        val tNotif = newTab()
+        val tAuto = newTab()
+        val tabs = listOf("Widget" to tWidget, "Naptár" to tCal, "Értesítés" to tNotif, "Automatika" to tAuto)
+        val tabBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(0xFF1E1E1E.toInt())
+        }
+        root.addView(tabBar, LinearLayout.LayoutParams(-1, dp(48)))
+        root.addView(previewBox)
+        val holder = ScrollView(this)
+        root.addView(holder, LinearLayout.LayoutParams(-1, 0, 1f))
+        var col = tWidget
 
         // --- órák
         col.addView(header("Megjelenített órák"))
@@ -116,6 +128,7 @@ class SettingsActivity : Activity() {
             }
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(20) })
 
+        col = tNotif
         // --- értesítési sáv
         col.addView(header("Értesítési sáv"))
         col.addView(TextView(this).apply {
@@ -136,6 +149,7 @@ class SettingsActivity : Activity() {
         }
         col.addView(rg)
 
+        col = tAuto
         // --- Bluetooth-automatika
         col.addView(header("Bluetooth-automatika"))
         col.addView(TextView(this).apply {
@@ -198,6 +212,7 @@ class SettingsActivity : Activity() {
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
 
+        col = tCal
         // --- alsó sor naptárai
         col.addView(header("Alsó sor naptárai"))
         col.addView(TextView(this).apply {
@@ -220,11 +235,15 @@ class SettingsActivity : Activity() {
         }
         if (allCals.isEmpty()) col.addView(TextView(this).apply { text = "(nincs naptár-hozzáférés)" })
 
+        col = tAuto
+        col.addView(header("Pozíciókövetés"))
         col.addView(Button(this).apply {
             text = "📍 Pozíciókövetés (küldés szerverre)"
             setOnClickListener { startActivity(android.content.Intent(this@SettingsActivity, TrackingActivity::class.java)) }
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
 
+        col = tCal
+        col.addView(header("Üzleti Naptár színek"))
         col.addView(Button(this).apply {
             text = "Színadatok vizsgálata (Üzleti Naptár)"
             setOnClickListener {
@@ -237,10 +256,36 @@ class SettingsActivity : Activity() {
             }
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
 
-        col.addView(Button(this).apply {
-            text = "Kész"
-            setOnClickListener { finish() }
-        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        // fülsáv
+        val tabViews = mutableListOf<TextView>()
+        fun select(i: Int) {
+            holder.removeAllViews()
+            holder.addView(tabs[i].second)
+            holder.scrollTo(0, 0)
+            previewBox.visibility = if (i == 0) View.VISIBLE else View.GONE
+            for ((k, tv) in tabViews.withIndex()) {
+                tv.setTextColor(if (k == i) 0xFF8AB4F8.toInt() else 0xFFAAAAAA.toInt())
+                tv.background = if (k == i) {
+                    val alja = GradientDrawable().apply { setColor(0xFF8AB4F8.toInt()) }
+                    android.graphics.drawable.LayerDrawable(arrayOf<android.graphics.drawable.Drawable>(alja)).apply {
+                        setLayerInset(0, 0, dp(45), 0, 0)   // csak alul egy 3 dp-s kék csík
+                    }
+                } else null
+            }
+            getSharedPreferences("naptar", MODE_PRIVATE).edit().putInt("settingsTab", i).apply()
+            if (i == 0) preview.post { renderPreview() }
+        }
+        for ((i, t) in tabs.withIndex()) {
+            val tv = TextView(this).apply {
+                text = t.first
+                textSize = 15f
+                gravity = Gravity.CENTER
+                setOnClickListener { select(i) }
+            }
+            tabViews += tv
+            tabBar.addView(tv, LinearLayout.LayoutParams(0, -1, 1f))
+        }
+        select(getSharedPreferences("naptar", MODE_PRIVATE).getInt("settingsTab", 0).coerceIn(0, tabs.size - 1))
 
         setContentView(root)
         preview.post { renderPreview() }
