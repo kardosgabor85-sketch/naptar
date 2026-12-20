@@ -4,6 +4,8 @@
     <string name="widget_name">Heti naptár</string>
     <string name="agenda_name">Napirend</string>
     <string name="agenda_desc">A következő napok eseményei listában</string>
+    <string name="wx_name">Időjárás</string>
+    <string name="wx_desc">Időjárás választható várossal vagy a saját helyeddel</string>
     <string name="widget_desc">Heti órarács a naptáreseményeiddel</string>
     <color name="ic_bg">#1E3A5F</color>
 </resources>

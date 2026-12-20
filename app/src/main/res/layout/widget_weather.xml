@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <ImageView
+        android:id="@+id/wx_img"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitXY" />
+
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:orientation="horizontal"
+        android:padding="2dp">
+
+        <ImageView
+            android:id="@+id/wx_refresh"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:alpha="0.8"
+            android:padding="9dp"
+            android:src="@drawable/ic_refresh" />
+
+        <ImageView
+            android:id="@+id/wx_settings"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:alpha="0.8"
+            android:padding="9dp"
+            android:src="@drawable/ic_settings" />
+    </LinearLayout>
+</FrameLayout>

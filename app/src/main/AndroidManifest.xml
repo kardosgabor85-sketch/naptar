@@ -92,6 +92,29 @@
             android:exported="false"
             android:foregroundServiceType="location" />
 
+        <activity
+            android:name=".WeatherConfigActivity"
+            android:exported="true"
+            android:label="Időjárás widget"
+            android:theme="@android:style/Theme.Material"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name=".WeatherWidgetProvider"
+            android:exported="true"
+            android:label="@string/wx_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/weather_widget_info" />
+        </receiver>
+
         <receiver
             android:name=".BtAutoReceiver"
             android:exported="false" />
