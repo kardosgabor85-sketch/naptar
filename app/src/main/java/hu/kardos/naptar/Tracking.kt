@@ -708,5 +708,6 @@ class TrackBoot : BroadcastReceiver() {
         if (Track.enabled(c)) Track.start(c)
         CalendarChangeJob.schedule(c)
         Info.updateAsync(c)
+        BtAuto.register(c)
     }
 }

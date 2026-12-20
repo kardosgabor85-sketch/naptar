@@ -53,8 +53,8 @@ object Info {
         95 to ("⛈️" to "zivatar"), 96 to ("⛈️" to "zivatar jéggel"), 99 to ("⛈️" to "zivatar jéggel")
     )
 
-    private fun icon(code: Int) = wmo[code]?.first ?: "🌡️"
-    private fun desc(code: Int) = wmo[code]?.second ?: "?"
+    fun icon(code: Int) = wmo[code]?.first ?: "🌡️"
+    fun desc(code: Int) = wmo[code]?.second ?: "?"
     private fun deg(v: Double) = Math.round(v).toInt().toString()
 
     /** Időjárás frissítése, ha régebbi 30 percnél (hálózati hívás: háttérszálról!). */

@@ -136,6 +136,68 @@ class SettingsActivity : Activity() {
         }
         col.addView(rg)
 
+        // --- Bluetooth-automatika
+        col.addView(header("Bluetooth-automatika"))
+        col.addView(TextView(this).apply {
+            text = "Kijelölt Wi-Fi-re csatlakozáskor kikapcsolja a Bluetooth-t, elhagyásakor visszakapcsolja " +
+                "(repülő módban nem). Ha otthon kézzel bekapcsolod, bekapcsolva marad."
+            textSize = 14f
+        })
+        val btStatus = TextView(this).apply { textSize = 13f; setTextColor(0xFF999999.toInt()) }
+        val ssidEdit = android.widget.EditText(this).apply {
+            hint = "Wi-Fi nevek, soronként egy"
+            setText(BtAuto.ssids(this@SettingsActivity).joinToString("\n"))
+            minLines = 2
+            textSize = 15f
+        }
+        fun ssidList() = ssidEdit.text.toString().split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+        val btSwitch = Switch(this).apply {
+            text = "Bluetooth automatikus kapcsolása"
+            textSize = 15f
+            isChecked = BtAuto.enabled(this@SettingsActivity)
+            setPadding(0, dp(10), 0, dp(10))
+        }
+        fun btRefresh() {
+            val cur = BtAuto.currentSsid(this@SettingsActivity)
+            btStatus.text = "Most: " + when (cur) { null -> "nincs Wi-Fi"; "" -> "Wi-Fi (név nem olvasható – kapcsold be a helymeghatározást)"; else -> cur } +
+                (if (!BtAuto.hasBtPermission(this@SettingsActivity)) "\n⚠️ Kell a „Közeli eszközök” engedély" else "") +
+                BtAuto.lastAction(this@SettingsActivity).let { if (it.isBlank()) "" else "\nUtolsó: $it" }
+        }
+        fun btPerms() {
+            val need = mutableListOf<String>()
+            if (!Track.hasLocation(this)) need += android.Manifest.permission.ACCESS_FINE_LOCATION
+            if (android.os.Build.VERSION.SDK_INT >= 31 && !BtAuto.hasBtPermission(this)) need += android.Manifest.permission.BLUETOOTH_CONNECT
+            if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 22)
+        }
+        btSwitch.setOnCheckedChangeListener { _, v ->
+            if (v) btPerms()
+            BtAuto.save(this, v, ssidList())
+            btRefresh()
+        }
+        col.addView(btSwitch)
+        col.addView(ssidEdit)
+        col.addView(Button(this).apply {
+            text = "Jelenlegi Wi-Fi hozzáadása"
+            setOnClickListener {
+                btPerms()
+                val cur = BtAuto.currentSsid(this@SettingsActivity)
+                if (cur.isNullOrEmpty()) {
+                    android.widget.Toast.makeText(this@SettingsActivity, "Nem olvasható a Wi-Fi neve (Wi-Fi + helymeghatározás + helyengedély kell).", android.widget.Toast.LENGTH_LONG).show()
+                } else if (ssidList().none { it.equals(cur, true) }) {
+                    ssidEdit.setText((ssidList() + cur).joinToString("\n"))
+                    BtAuto.save(this@SettingsActivity, btSwitch.isChecked, ssidList())
+                }
+                btRefresh()
+            }
+        })
+        col.addView(btStatus)
+        btRefresh()
+        ssidEdit.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(s: android.text.Editable?) { BtAuto.save(this@SettingsActivity, btSwitch.isChecked, ssidList()) }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        })
+
         // --- alsó sor naptárai
         col.addView(header("Alsó sor naptárai"))
         col.addView(TextView(this).apply {

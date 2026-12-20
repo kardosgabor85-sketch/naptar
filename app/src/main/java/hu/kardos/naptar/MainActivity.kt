@@ -61,6 +61,7 @@ class MainActivity : Activity() {
         CalendarChangeJob.schedule(this)
         Track.start(this)
         Info.updateAsync(this)
+        BtAuto.register(this)
     }
 
     override fun onNewIntent(intent: Intent) {

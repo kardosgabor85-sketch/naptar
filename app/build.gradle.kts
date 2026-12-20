@@ -10,7 +10,8 @@ android {
     defaultConfig {
         applicationId = "hu.kardos.naptar"
         minSdk = 26
-        targetSdk = 34
+        // 32: így engedi az Android 13+ a Bluetooth csendes ki/bekapcsolását (Play Áruházon kívüli app)
+        targetSdk = 32
         // GitHub Actions futásszám -> minden build frissítésként telepíthető
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
