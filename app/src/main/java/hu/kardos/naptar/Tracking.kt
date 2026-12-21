@@ -366,10 +366,22 @@ class TrackService : Service() {
         handler.post { notifyState() }
     }
 
+    private var btCallback: android.net.ConnectivityManager.NetworkCallback? = null
+
     override fun onCreate() {
         super.onCreate()
         running = true
         instance = this
+        if (BtAuto.enabled(this)) {
+            try {
+                val cb = BtAuto.liveCallback(this)
+                getSystemService(android.net.ConnectivityManager::class.java).registerNetworkCallback(
+                    android.net.NetworkRequest.Builder().addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI).build(), cb
+                )
+                btCallback = cb
+            } catch (e: Exception) {
+            }
+        }
         lm = getSystemService(LocationManager::class.java)
         sensors = getSystemService(SensorManager::class.java)
     }
@@ -637,6 +649,8 @@ class TrackService : Service() {
     override fun onDestroy() {
         running = false
         instance = null
+        btCallback?.let { try { getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(it) } catch (e: Exception) {} }
+        btCallback = null
         handler.removeCallbacksAndMessages(null)
         try {
             lm?.removeUpdates(netListener)

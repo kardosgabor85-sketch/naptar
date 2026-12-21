@@ -173,9 +173,11 @@ class SettingsActivity : Activity() {
         }
         fun btRefresh() {
             val cur = BtAuto.currentSsid(this@SettingsActivity)
-            btStatus.text = "Most: " + when (cur) { null -> "nincs Wi-Fi"; "" -> "Wi-Fi (név nem olvasható – kapcsold be a helymeghatározást)"; else -> cur } +
+            val bt = BtAuto.btOn(this@SettingsActivity)
+            btStatus.text = "Most: " + when (cur) { null -> "nincs Wi-Fi"; "" -> "Wi-Fi (a név nem olvasható)"; else -> cur } +
+                " · Bluetooth: " + when (bt) { true -> "BE"; false -> "KI"; null -> "?" } +
                 (if (!BtAuto.hasBtPermission(this@SettingsActivity)) "\n⚠️ Kell a „Közeli eszközök” engedély" else "") +
-                BtAuto.lastAction(this@SettingsActivity).let { if (it.isBlank()) "" else "\nUtolsó: $it" }
+                BtAuto.logText(this@SettingsActivity).let { if (it.isBlank()) "" else "\n\nNapló:\n$it" }
         }
         fun btPerms() {
             val need = mutableListOf<String>()
@@ -194,20 +196,44 @@ class SettingsActivity : Activity() {
             text = "Jelenlegi Wi-Fi hozzáadása"
             setOnClickListener {
                 btPerms()
-                val cur = BtAuto.currentSsid(this@SettingsActivity)
-                if (cur.isNullOrEmpty()) {
-                    android.widget.Toast.makeText(this@SettingsActivity, "Nem olvasható a Wi-Fi neve (Wi-Fi + helymeghatározás + helyengedély kell).", android.widget.Toast.LENGTH_LONG).show()
-                } else if (ssidList().none { it.equals(cur, true) }) {
-                    ssidEdit.setText((ssidList() + cur).joinToString("\n"))
-                    BtAuto.save(this@SettingsActivity, btSwitch.isChecked, ssidList())
+                if (BtAuto.currentSsid(this@SettingsActivity) == null) {
+                    android.widget.Toast.makeText(this@SettingsActivity, "Most nem vagy Wi-Fi-n.", android.widget.Toast.LENGTH_LONG).show()
+                } else {
+                    val name = BtAuto.addCurrent(this@SettingsActivity)
+                    ssidEdit.setText(BtAuto.ssids(this@SettingsActivity).joinToString("\n"))
+                    if (name == null) android.widget.Toast.makeText(
+                        this@SettingsActivity,
+                        "A Wi-Fi neve nem olvasható (helymeghatározás ki?), de a hálózat átjáróját eltároltam, így is fel fogja ismerni.",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                    BtAuto.save(this@SettingsActivity, btSwitch.isChecked, BtAuto.ssids(this@SettingsActivity))
                 }
-                btRefresh()
+                btStatus.postDelayed({ btRefresh() }, 1500)
             }
         })
+        // teszt gombok: működik-e egyáltalán a kapcsolás ezen a telefonon
+        val testRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for ((label, on) in listOf("Teszt: BT KI" to false, "Teszt: BT BE" to true)) {
+            testRow.addView(Button(this).apply {
+                text = label
+                setOnClickListener {
+                    btPerms()
+                    Thread {
+                        val r = BtAuto.setBt(this@SettingsActivity, on)
+                        BtAuto.log(this@SettingsActivity, "Kézi teszt (${if (on) "BE" else "KI"}): $r")
+                        runOnUiThread {
+                            android.widget.Toast.makeText(this@SettingsActivity, "Bluetooth ${if (on) "BE" else "KI"}: $r", android.widget.Toast.LENGTH_LONG).show()
+                            btRefresh()
+                        }
+                    }.start()
+                }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        col.addView(testRow)
         col.addView(btStatus)
         btRefresh()
         ssidEdit.addTextChangedListener(object : android.text.TextWatcher {
-            override fun afterTextChanged(s: android.text.Editable?) { BtAuto.save(this@SettingsActivity, btSwitch.isChecked, ssidList()) }
+            override fun afterTextChanged(s: android.text.Editable?) { BtAuto.saveSsids(this@SettingsActivity, ssidList()) }
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })

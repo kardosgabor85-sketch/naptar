@@ -62,6 +62,7 @@ class MainActivity : Activity() {
         Track.start(this)
         Info.updateAsync(this)
         BtAuto.register(this)
+        if (BtAuto.enabled(this)) { val app = applicationContext; Thread { BtAuto.check(app, reason = "app megnyitás") }.start() }
     }
 
     override fun onNewIntent(intent: Intent) {
