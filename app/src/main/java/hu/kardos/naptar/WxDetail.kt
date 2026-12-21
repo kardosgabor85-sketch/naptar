@@ -285,6 +285,200 @@ class EnsView(ctx: Context) : View(ctx) {
     }
 }
 
+/** Egy óra a részletes előrejelzésből. */
+data class HourWx(
+    val time: java.time.LocalDateTime, val temp: Double, val feel: Double, val prec: Double, val prob: Int,
+    val code: Int, val wind: Double, val gust: Double, val dir: Int, val day: Boolean
+)
+
+object Hourly36 {
+    private fun get(url: String): String {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 30_000
+        conn.setRequestProperty("User-Agent", "Naptar-Widget")
+        return conn.inputStream.bufferedReader().use { it.readText() }.also { conn.disconnect() }
+    }
+
+    /** 36 órás óránkénti előrejelzés (20 percig gyorstárazva). Háttérszálról. */
+    fun load(c: Context, lat: Double, lon: Double): List<HourWx> {
+        val f = File(c.cacheDir, String.format(Locale.US, "h36_%.2f_%.2f.json", lat, lon))
+        val body = if (f.exists() && System.currentTimeMillis() - f.lastModified() < 20 * 60_000L) f.readText() else {
+            get(
+                String.format(
+                    Locale.US,
+                    "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f" +
+                        "&hourly=temperature_2m,apparent_temperature,precipitation,precipitation_probability,weather_code," +
+                        "wind_speed_10m,wind_gusts_10m,wind_direction_10m,is_day&forecast_days=3&timezone=auto",
+                    lat, lon
+                )
+            ).also { f.writeText(it) }
+        }
+        val h = JSONObject(body).getJSONObject("hourly")
+        val t = h.getJSONArray("time")
+        val now = java.time.LocalDateTime.now().withMinute(0).withSecond(0).withNano(0)
+        val out = mutableListOf<HourWx>()
+        for (i in 0 until t.length()) {
+            val tm = java.time.LocalDateTime.parse(t.getString(i))
+            if (tm.isBefore(now)) continue
+            if (out.size >= 36) break
+            fun d(k: String) = h.getJSONArray(k).optDouble(i, 0.0)
+            out += HourWx(
+                tm, d("temperature_2m"), d("apparent_temperature"), d("precipitation"),
+                h.getJSONArray("precipitation_probability").optInt(i, 0), h.getJSONArray("weather_code").optInt(i, 0),
+                d("wind_speed_10m"), d("wind_gusts_10m"), h.getJSONArray("wind_direction_10m").optInt(i, 0),
+                h.getJSONArray("is_day").optInt(i, 1) == 1
+            )
+        }
+        return out
+    }
+}
+
+/** 36 órás grafikon (hőmérséklet, csapadék, ikonok) és óránkénti lista szélirány-nyíllal. */
+class Hour36View(ctx: Context) : View(ctx) {
+    var hours: List<HourWx> = emptyList()
+        set(v) { field = v; requestLayout(); invalidate() }
+    private val d = resources.displayMetrics.density
+    private val chartH get() = 230f * d
+    private val rowH get() = 42f * d
+    private val cond = Typeface.create("sans-serif-condensed", Typeface.NORMAL)
+    private val bold = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+
+    override fun onMeasure(wSpec: Int, hSpec: Int) {
+        setMeasuredDimension(MeasureSpec.getSize(wSpec), (chartH + 34f * d + hours.size * rowH + 16f * d).toInt())
+    }
+
+    private fun deg(v: Double) = Math.round(v).toInt().toString() + "°"
+
+    private fun arrow(cv: Canvas, cx: Float, cy: Float, r: Float, dirFrom: Int, color: Int) {
+        // a szél ahonnan fúj -> a nyíl amerre fúj
+        cv.save()
+        cv.rotate(dirFrom + 180f, cx, cy)
+        val p = Path().apply {
+            moveTo(cx, cy - r); lineTo(cx + r * 0.6f, cy + r * 0.7f); lineTo(cx, cy + r * 0.35f); lineTo(cx - r * 0.6f, cy + r * 0.7f); close()
+        }
+        cv.drawPath(p, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color })
+        cv.restore()
+    }
+
+    override fun onDraw(cv: Canvas) {
+        cv.drawColor(0xFF101826.toInt())
+        if (hours.isEmpty()) return
+        val w = width.toFloat()
+        val padL = 30f * d
+        val padR = 12f * d
+        val iconY = 22f * d
+        val top = 48f * d
+        val tempBot = chartH - 78f * d
+        val precTop = chartH - 66f * d
+        val precBot = chartH - 22f * d
+        val n = hours.size
+        val step = (w - padL - padR) / n
+        fun x(i: Int) = padL + step * i + step / 2f
+        var lo = Math.floor(hours.minOf { minOf(it.temp, it.feel) } - 1)
+        var hi = Math.ceil(hours.maxOf { maxOf(it.temp, it.feel) } + 1)
+        if (hi - lo < 6) hi = lo + 6
+        fun ty(t: Double) = (tempBot - (t - lo) / (hi - lo) * (tempBot - top)).toFloat()
+
+        val grid = Paint().apply { color = 0x1FFFFFFF; strokeWidth = 1f * d }
+        val lab = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF9AA4B2.toInt(); textSize = 11f * d; typeface = cond }
+        // éjszakák sötétítése, napváltás
+        for ((i, h) in hours.withIndex()) {
+            if (!h.day) cv.drawRect(padL + step * i, top - 30f * d, padL + step * (i + 1), precBot, Paint().apply { color = 0x22000000 })
+            if (h.time.hour == 0) {
+                cv.drawLine(padL + step * i, top - 30f * d, padL + step * i, precBot, Paint().apply { color = 0x55FFFFFF; strokeWidth = 1f * d })
+                lab.textAlign = Paint.Align.LEFT
+                cv.drawText(Hu.daysLong[h.time.dayOfWeek.value - 1], padL + step * i + 3f * d, precBot - 2f * d, lab)
+            }
+        }
+        // hőfokrács
+        val stepT = if (hi - lo > 16) 5 else if (hi - lo > 8) 2 else 1
+        var tt = Math.ceil(lo / stepT) * stepT
+        lab.textAlign = Paint.Align.RIGHT
+        while (tt <= hi) {
+            cv.drawLine(padL, ty(tt), w - padR, ty(tt), grid)
+            cv.drawText(deg(tt), padL - 4f * d, ty(tt) + 4f * d, lab)
+            tt += stepT
+        }
+        if (lo < 0 && hi > 0) cv.drawLine(padL, ty(0.0), w - padR, ty(0.0), Paint().apply { color = 0x667FB8FF; strokeWidth = 1.5f * d })
+
+        // csapadék oszlopok
+        val maxP = maxOf(2.0, hours.maxOf { it.prec })
+        for ((i, h) in hours.withIndex()) {
+            if (h.prec <= 0.0 && h.prob < 10) continue
+            val bh = (h.prec / maxP * (precBot - precTop)).toFloat().coerceAtLeast(if (h.prob >= 30) 2f * d else 0f)
+            val a = (70 + h.prob * 185 / 100).coerceIn(70, 255)
+            cv.drawRoundRect(RectF(x(i) - step * 0.36f, precBot - bh, x(i) + step * 0.36f, precBot), 1.5f * d, 1.5f * d,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(a, 70, 150, 255) })
+        }
+        lab.textAlign = Paint.Align.LEFT
+        cv.drawText("csapadék (mm)", padL + 2f * d, precTop + 10f * d, lab)
+
+        // hőérzet (szaggatott) és hőmérséklet görbe
+        fun curve(v: (HourWx) -> Double, color: Int, dashed: Boolean, width: Float) {
+            val p = Path()
+            for (i in 0 until n) { if (i == 0) p.moveTo(x(i), ty(v(hours[i]))) else p.lineTo(x(i), ty(v(hours[i]))) }
+            cv.drawPath(p, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = width; this.color = color; strokeJoin = Paint.Join.ROUND
+                if (dashed) pathEffect = android.graphics.DashPathEffect(floatArrayOf(5f * d, 4f * d), 0f)
+            })
+        }
+        curve({ it.feel }, 0xAA8AB4F8.toInt(), true, 1.5f * d)
+        curve({ it.temp }, 0xFFFFA94D.toInt(), false, 2.5f * d)
+        // értékek és ikonok 3 óránként
+        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+        for ((i, h) in hours.withIndex()) {
+            if (i % 3 != 0) continue
+            cv.drawCircle(x(i), ty(h.temp), 3f * d, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFA94D.toInt() })
+            tp.typeface = bold; tp.textSize = 12f * d; tp.color = Color.WHITE
+            cv.drawText(deg(h.temp), x(i), ty(h.temp) - 7f * d, tp)
+            Icon3D.draw(cv, h.code, h.day, x(i), iconY, 24f * d)
+            tp.typeface = cond; tp.textSize = 11f * d; tp.color = 0xFF9AA4B2.toInt()
+            cv.drawText(String.format("%02d", h.time.hour), x(i), chartH - 6f * d, tp)
+        }
+        // jelmagyarázat
+        val leg = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11f * d; typeface = cond }
+        leg.color = 0xFFFFA94D.toInt(); cv.drawText("hőmérséklet", w - padR - 110f * d, top - 8f * d, leg)
+        leg.color = 0xFF8AB4F8.toInt(); cv.drawText("hőérzet", w - padR - 45f * d, top - 8f * d, leg)
+
+        // --- óránkénti lista
+        var y = chartH + 26f * d
+        var lastDay = -1
+        for (h in hours) {
+            val cy = y + rowH / 2f
+            if (h.time.dayOfYear != lastDay) {
+                if (lastDay != -1) cv.drawLine(0f, y, w, y, Paint().apply { color = 0x55FFFFFF; strokeWidth = 1f * d })
+                lastDay = h.time.dayOfYear
+            }
+            if (!h.day) cv.drawRect(0f, y, w, y + rowH, Paint().apply { color = 0x14000000 })
+            tp.textAlign = Paint.Align.LEFT
+            tp.typeface = bold; tp.textSize = 15f * d; tp.color = Color.WHITE
+            cv.drawText(String.format("%02d:00", h.time.hour), 14f * d, cy + 5f * d, tp)
+            if (h.time.hour == 0 || h == hours.first()) {
+                tp.typeface = cond; tp.textSize = 10.5f * d; tp.color = 0xFF9AA4B2.toInt()
+                val dn = if (h.time.toLocalDate() == LocalDate.now()) "ma" else if (h.time.toLocalDate() == LocalDate.now().plusDays(1)) "holnap" else Hu.daysShort[h.time.dayOfWeek.value - 1]
+                cv.drawText(dn, 14f * d, cy + 17f * d, tp)
+            }
+            Icon3D.draw(cv, h.code, h.day, 84f * d, cy, 30f * d)
+            tp.typeface = bold; tp.textSize = 17f * d; tp.color = Color.WHITE
+            cv.drawText(deg(h.temp), 108f * d, cy + 6f * d, tp)
+            tp.typeface = cond; tp.textSize = 12f * d; tp.color = 0xFF8AB4F8.toInt()
+            cv.drawText("érzet ${deg(h.feel)}", 146f * d, cy + 5f * d, tp)
+            if (h.prob >= 10 || h.prec > 0) {
+                tp.color = 0xFF7FB8FF.toInt(); tp.textSize = 13f * d
+                cv.drawText("${h.prob}%" + (if (h.prec >= 0.1) String.format(" %.1f mm", h.prec) else ""), w * 0.5f, cy + 5f * d, tp)
+            }
+            // szél
+            val windCol = if (h.gust >= 60) 0xFFFF7A6B.toInt() else if (h.gust >= 40) 0xFFF2B35A.toInt() else 0xFFB8C0CC.toInt()
+            arrow(cv, w - 98f * d, cy, 8f * d, h.dir, windCol)
+            tp.textAlign = Paint.Align.RIGHT; tp.textSize = 13f * d; tp.color = windCol
+            cv.drawText("${Math.round(h.wind)} / ${Math.round(h.gust)} km/h", w - 12f * d, cy + 5f * d, tp)
+            cv.drawLine(14f * d, y + rowH, w - 14f * d, y + rowH, Paint().apply { color = 0x14FFFFFF })
+            y += rowH
+        }
+    }
+}
+
 /** A widgetre koppintva: 30 napos előrejelzés + meteociel GFS 3D animáció. */
 class WxDetailActivity : Activity() {
 
@@ -320,7 +514,39 @@ class WxDetailActivity : Activity() {
         root.addView(holder, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
 
-        // 1. fül: 30 nap
+        // 36 órás fül
+        val h36View = Hour36View(this)
+        val h36Status = TextView(this).apply {
+            text = "36 órás előrejelzés betöltése…"
+            setTextColor(0xFFB8C0CC.toInt())
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(40), dp(16), dp(16))
+        }
+        val h36Box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        h36Box.addView(h36Status)
+        h36Box.addView(h36View)
+        h36Box.addView(TextView(this).apply {
+            text = "Szél: átlag / széllökés km/h, a nyíl a szél irányát mutatja (amerre fúj). Forrás: Open-Meteo (a legjobb helyi modell)."
+            textSize = 12f
+            setTextColor(0xFF778293.toInt())
+            setPadding(dp(14), dp(10), dp(14), dp(24))
+        })
+        val h36Scroll = ScrollView(this).apply { addView(h36Box) }
+        Thread {
+            val res = try { Hourly36.load(this, lat, lon) } catch (e: Exception) { e }
+            runOnUiThread {
+                @Suppress("UNCHECKED_CAST")
+                if (res is List<*>) {
+                    h36View.hours = res as List<HourWx>
+                    h36Status.visibility = View.GONE
+                } else {
+                    h36Status.text = "Nem sikerült betölteni (van internet?)\n${(res as Exception).message ?: ""}"
+                }
+            }
+        }.start()
+
+        // 30 napos fül
         val ensView = EnsView(this)
         val status = TextView(this).apply {
             text = "30 napos előrejelzés betöltése…"
@@ -357,11 +583,11 @@ class WxDetailActivity : Activity() {
         // 2. fül: meteociel GFS 3D animáció (a saját oldalukon, beépített böngészőben)
         val webBox = FrameLayout(this)
 
-        val tabs = listOf("30 nap" to (ensScroll as View), "GFS 3D animáció" to (webBox as View))
+        val tabs = listOf("36 óra" to (h36Scroll as View), "30 nap" to (ensScroll as View), "GFS 3D" to (webBox as View))
         val views = mutableListOf<TextView>()
         fun select(i: Int) {
             holder.removeAllViews()
-            if (i == 1 && web == null) web = makeWeb(webBox)
+            if (i == 2 && web == null) web = makeWeb(webBox)
             holder.addView(tabs[i].second)
             for ((k, tv) in views.withIndex()) {
                 tv.setTextColor(if (k == i) 0xFF8AB4F8.toInt() else 0xFFAAAAAA.toInt())
