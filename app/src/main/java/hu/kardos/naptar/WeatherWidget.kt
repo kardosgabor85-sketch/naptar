@@ -582,6 +582,16 @@ class WeatherWidgetProvider : AppWidgetProvider() {
             } catch (e: Throwable) {
             }
             rv.setOnClickPendingIntent(
+                R.id.wx_img,
+                PendingIntent.getActivity(
+                    ctx, 8200 + id,
+                    Intent(ctx, WxDetailActivity::class.java)
+                        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                        .setData(Uri.parse("naptar://wxd/$id")),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            )
+            rv.setOnClickPendingIntent(
                 R.id.wx_refresh,
                 PendingIntent.getBroadcast(
                     ctx, 8000 + id,

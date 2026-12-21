@@ -93,6 +93,12 @@
             android:foregroundServiceType="location" />
 
         <activity
+            android:name=".WxDetailActivity"
+            android:exported="false"
+            android:label="Előrejelzés"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+
+        <activity
             android:name=".WeatherConfigActivity"
             android:exported="true"
             android:label="Időjárás widget"
