@@ -154,7 +154,7 @@ class SettingsActivity : Activity() {
         col.addView(header("Bluetooth-automatika"))
         col.addView(TextView(this).apply {
             text = "Kijelölt Wi-Fi-re csatlakozáskor kikapcsolja a Bluetooth-t, elhagyásakor visszakapcsolja " +
-                "(repülő módban nem). Ha otthon kézzel bekapcsolod, bekapcsolva marad."
+                "(repülő módban nem). Ha otthon kézzel bekapcsolod, a következő érkezésig bekapcsolva marad."
             textSize = 14f
         })
         val btStatus = TextView(this).apply { textSize = 13f; setTextColor(0xFF999999.toInt()) }
@@ -191,6 +191,37 @@ class SettingsActivity : Activity() {
             btRefresh()
         }
         col.addView(btSwitch)
+
+        val alwaysSwitch = Switch(this).apply {
+            text = "Wi-Fi elhagyásakor mindig kapcsolja vissza (akkor is, ha kézzel kapcsoltad ki)"
+            textSize = 15f
+            isChecked = BtAuto.alwaysOn(this@SettingsActivity)
+            setPadding(0, dp(6), 0, dp(6))
+        }
+        val delays = intArrayOf(0, 10, 15, 30, 60, 90, 120)
+        val delaySpinner = android.widget.Spinner(this).apply {
+            adapter = android.widget.ArrayAdapter(
+                this@SettingsActivity, android.R.layout.simple_spinner_dropdown_item,
+                delays.map { if (it == 0) "azonnal" else "$it mp után" }
+            )
+            setSelection(delays.indexOf(BtAuto.leaveDelay(this@SettingsActivity)).coerceAtLeast(0))
+        }
+        fun saveOpts() = BtAuto.saveOptions(
+            this, delays[delaySpinner.selectedItemPosition.coerceIn(0, delays.size - 1)], alwaysSwitch.isChecked
+        )
+        alwaysSwitch.setOnCheckedChangeListener { _, _ -> saveOpts() }
+        delaySpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: android.widget.AdapterView<*>?, v: View?, pos: Int, id: Long) = saveOpts()
+            override fun onNothingSelected(p: android.widget.AdapterView<*>?) {}
+        }
+        col.addView(alwaysSwitch)
+        col.addView(TextView(this).apply {
+            text = "Lecsatlakozás után ennyi idő múlva számít elhagyásnak (routerek közti váltásnál rövid megszakadás lehet):"
+            textSize = 13f
+            setTextColor(0xFF999999.toInt())
+            setPadding(0, dp(8), 0, 0)
+        })
+        col.addView(delaySpinner)
         col.addView(ssidEdit)
         col.addView(Button(this).apply {
             text = "Jelenlegi Wi-Fi hozzáadása"

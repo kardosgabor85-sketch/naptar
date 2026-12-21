@@ -40,8 +40,20 @@ object BtAuto {
     /** Eltárolt átjárók (Wi-Fi név nélküli felismeréshez). */
     private fun gateways(c: Context): Set<String> = sp(c).getStringSet("gws", emptySet()) ?: emptySet()
 
+    /** Mennyi idő után számít a Wi-Fi elhagyása (mp; 0 = azonnal). */
+    fun leaveDelay(c: Context) = sp(c).getInt("leaveDelay", 30)
+    /** true: elhagyáskor mindig bekapcsol (akkor is, ha kézzel kapcsoltad ki). false: csak ha ő kapcsolta ki. */
+    fun alwaysOn(c: Context) = sp(c).getBoolean("alwaysOn", true)
+
+    fun saveOptions(c: Context, delay: Int, always: Boolean) {
+        sp(c).edit().putInt("leaveDelay", delay).putBoolean("alwaysOn", always).apply()
+    }
+
     fun save(c: Context, on: Boolean, ssids: List<String>) {
+        val wasOn = enabled(c)
         sp(c).edit().putBoolean("on", on).putString("ssids", ssids.joinToString("\n")).apply()
+        // bekapcsoláskor nem kell "teljes kör": a mostani Wi-Fi-t érkezésnek vesszük
+        if (on && !wasOn) sp(c).edit().putBoolean("onListed", false).apply()
         if (on) {
             register(c)
             val app = c.applicationContext
@@ -173,13 +185,14 @@ object BtAuto {
                 null -> log(c, "[$reason] Megérkeztél ($label): a Bluetooth állapota nem olvasható")
             }
         } else if (!onListed && wasOnListed) {
-            if (!delayedLeave) {
-                log(c, "[$reason] Lecsatlakoztál a Wi-Fi-ről – 90 mp múlva ellenőrzöm")
+            val delay = leaveDelay(c)
+            if (!delayedLeave && delay > 0) {
+                log(c, "[$reason] Lecsatlakoztál a Wi-Fi-ről – $delay mp múlva ellenőrzöm")
                 scheduleLeave(c)
                 return
             }
             p.edit().putBoolean("onListed", false).apply()
-            if (!p.getBoolean("offByApp", false)) {
+            if (!alwaysOn(c) && !p.getBoolean("offByApp", false)) {
                 log(c, "Elmentél: a Bluetooth-t nem én kapcsoltam ki, nem nyúlok hozzá")
                 return
             }
@@ -268,7 +281,7 @@ object BtAuto {
         if (sp(c).getBoolean("pendingLeave", false)) return
         sp(c).edit().putBoolean("pendingLeave", true).apply()
         val am = c.getSystemService(AlarmManager::class.java)
-        val at = System.currentTimeMillis() + 90_000L
+        val at = System.currentTimeMillis() + leaveDelay(c) * 1000L
         try {
             if (Track.canExact(c)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, leaveIntent(c))
             else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, leaveIntent(c))
@@ -283,7 +296,7 @@ object BtAuto {
 
     fun onLeaveAlarm(c: Context) {
         sp(c).edit().putBoolean("pendingLeave", false).apply()
-        check(c, delayedLeave = true, reason = "90 mp után")
+        check(c, delayedLeave = true, reason = "${leaveDelay(c)} mp után")
     }
 }
 
