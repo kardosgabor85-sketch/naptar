@@ -41,20 +41,20 @@ import java.util.concurrent.Executors
 /** Egy pozíció. */
 data class Fix(
     val lat: Double, val lon: Double, val acc: Float, val alt: Double,
-    val speed: Float, val bearing: Float, val time: Long, val batt: Int
+    val speed: Float, val bearing: Float, val time: Long, val batt: Int, val wifi: String = ""
 ) {
-    fun toLine() = "$lat;$lon;$acc;$alt;$speed;$bearing;$time;$batt"
+    fun toLine() = "$lat;$lon;$acc;$alt;$speed;$bearing;$time;$batt;$wifi"
 
     companion object {
         fun fromLine(s: String): Fix? = try {
             val p = s.split(";")
-            Fix(p[0].toDouble(), p[1].toDouble(), p[2].toFloat(), p[3].toDouble(), p[4].toFloat(), p[5].toFloat(), p[6].toLong(), p[7].toInt())
+            Fix(p[0].toDouble(), p[1].toDouble(), p[2].toFloat(), p[3].toDouble(), p[4].toFloat(), p[5].toFloat(), p[6].toLong(), p[7].toInt(), p.getOrElse(8) { "" })
         } catch (e: Exception) {
             null
         }
 
         fun of(c: Context, l: Location) = Fix(
-            l.latitude, l.longitude, l.accuracy, l.altitude, l.speed, l.bearing, l.time, Track.battery(c)
+            l.latitude, l.longitude, l.accuracy, l.altitude, l.speed, l.bearing, l.time, Track.battery(c), WifiScan.recent(c)
         )
     }
 }
@@ -175,7 +175,8 @@ object Track {
         if (base.isBlank()) return false to "nincs cím megadva"
         val id = deviceId(c)
         val q = "id=${enc(id)}&lat=${fx.lat}&lon=${fx.lon}&timestamp=${fx.time / 1000}" +
-            "&speed=${fx.speed * 1.943844f}&bearing=${fx.bearing}&altitude=${fx.alt}&accuracy=${fx.acc}&batt=${fx.batt}"
+            "&speed=${fx.speed * 1.943844f}&bearing=${fx.bearing}&altitude=${fx.alt}&accuracy=${fx.acc}&batt=${fx.batt}" +
+            (if (fx.wifi.isNotEmpty()) "&wifi=${enc(fx.wifi)}" else "")
         val sep = if (base.contains("?")) "&" else "?"
         return try {
             when (format(c)) {
@@ -183,7 +184,8 @@ object Track {
                     val iso = Instant.ofEpochMilli(fx.time).atZone(ZoneId.systemDefault()).toOffsetDateTime().toString()
                     val body = "{\"id\":\"${id.replace("\"", "")}\",\"lat\":${fx.lat},\"lon\":${fx.lon},\"acc\":${fx.acc}," +
                         "\"alt\":${fx.alt},\"speed\":${fx.speed},\"bearing\":${fx.bearing},\"batt\":${fx.batt}," +
-                        "\"time\":\"$iso\",\"ts\":${fx.time / 1000},\"kuldve\":${System.currentTimeMillis() / 1000}}"
+                        "\"time\":\"$iso\",\"ts\":${fx.time / 1000},\"kuldve\":${System.currentTimeMillis() / 1000}," +
+                        "\"wifi\":${org.json.JSONObject.quote(fx.wifi)}}"
                     http(c, "POST", base, body)
                 }
                 FMT_GET -> http(c, "GET", base + sep + q, null)
@@ -506,6 +508,7 @@ class TrackService : Service() {
 
     /** Esedékes-e a küldés; ha igen, pontos-e a hely, kell-e GPS. */
     private fun due(force: Boolean) {
+        WifiScan.trigger(this)   // friss Wi-Fi lista a helyfelismeréshez (a rendszer korlátozza, ingyen)
         val now = SystemClock.elapsedRealtime()
         val urgent = Track.nextMs(this) < 60_000L   // a szerver azonnali helyet kért (!GPS <név>)
         if (stationary && !force && !urgent) {
@@ -514,7 +517,13 @@ class TrackService : Service() {
             val hb = Track.heartbeatMs(this)
             if (since >= hb - 15_000L) {
                 val l = lastSentLoc ?: Track.lastKnown(this)
-                if (l != null) { send(l); return }
+                if (l != null) {
+                    // pár másodperc a Wi-Fi keresésnek, hogy friss lista menjen az életjellel
+                    acquireWake(15_000L)
+                    lastSendAt = now
+                    handler.postDelayed({ send(l) }, 5_000L)
+                    return
+                }
             } else {
                 Track.scheduleTick(this, hb - since)
                 return
@@ -723,5 +732,36 @@ class TrackBoot : BroadcastReceiver() {
         CalendarChangeJob.schedule(c)
         Info.updateAsync(c)
         BtAuto.register(c)
+    }
+}
+
+
+/** A környező Wi-Fi hálózatok (csatlakozás nélkül): a bot ezekből tanulja meg az ismert helyeket. */
+object WifiScan {
+    /** A legerősebb 10 hálózat a 10 percnél frissebb keresésből: "bssid|dBm|név,..." */
+    @SuppressLint("MissingPermission")
+    fun recent(c: Context): String = try {
+        val wm = c.applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
+        val now = SystemClock.elapsedRealtime() * 1000L
+        wm.scanResults
+            .filter { now - it.timestamp < 10 * 60_000_000L && !it.BSSID.isNullOrBlank() }
+            .sortedByDescending { it.level }
+            .distinctBy { it.BSSID.lowercase() }
+            .take(10)
+            .joinToString(",") {
+                @Suppress("DEPRECATION")
+                val name = (it.SSID ?: "").replace(Regex("[,|;\"\\\\]"), "_").take(32)
+                it.BSSID.lowercase() + "|" + it.level + "|" + name
+            }
+    } catch (e: Exception) {
+        ""
+    }
+
+    fun trigger(c: Context) {
+        try {
+            @Suppress("DEPRECATION")
+            c.applicationContext.getSystemService(android.net.wifi.WifiManager::class.java).startScan()
+        } catch (e: Exception) {
+        }
     }
 }
