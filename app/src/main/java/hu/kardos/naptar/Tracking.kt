@@ -145,12 +145,6 @@ object Track {
         f.writeText(lines.joinToString("\n") + "\n")
     }
 
-    /** Hány pozíció vár elküldésre. */
-    fun queued(c: Context): Int = synchronized(lock) {
-        val f = qfile(c)
-        if (!f.exists()) 0 else f.readLines().count { it.isNotBlank() }
-    }
-
     /** A sorban álló pozíciók elküldése a legrégebbitől; hibánál megáll. */
     fun flush(c: Context) = synchronized(lock) {
         val f = qfile(c)
