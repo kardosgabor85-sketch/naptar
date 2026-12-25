@@ -145,6 +145,12 @@ object Track {
         f.writeText(lines.joinToString("\n") + "\n")
     }
 
+    /** Hány pozíció vár elküldésre. */
+    fun queued(c: Context): Int = synchronized(lock) {
+        val f = qfile(c)
+        if (!f.exists()) 0 else f.readLines().count { it.isNotBlank() }
+    }
+
     /** A sorban álló pozíciók elküldése a legrégebbitől; hibánál megáll. */
     fun flush(c: Context) = synchronized(lock) {
         val f = qfile(c)
@@ -369,6 +375,19 @@ class TrackService : Service() {
     }
 
     private var btCallback: android.net.ConnectivityManager.NetworkCallback? = null
+    private var flushCallback: android.net.ConnectivityManager.NetworkCallback? = null
+
+    /** Ha a küldés nem sikerült (alvó telefonnál a hálózat késve ébred), pár percen belül újrapróbálja. */
+    private fun flushSoon(ms: Long) {
+        handler.postDelayed({
+            exec.execute {
+                if (Track.queued(this) > 0) {
+                    Track.flush(this)
+                    try { getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification()) } catch (e: Exception) {}
+                }
+            }
+        }, ms)
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -386,6 +405,18 @@ class TrackService : Service() {
         }
         lm = getSystemService(LocationManager::class.java)
         sensors = getSystemService(SensorManager::class.java)
+        try {
+            // amint újra van (nem tiltott) hálózat, a sorban álló pozíciók azonnal mennek
+            val cb = object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) { flushSoon(3_000L) }
+                override fun onBlockedStatusChanged(network: android.net.Network, blocked: Boolean) {
+                    if (!blocked) flushSoon(1_000L)
+                }
+            }
+            getSystemService(android.net.ConnectivityManager::class.java).registerDefaultNetworkCallback(cb)
+            flushCallback = cb
+        } catch (e: Exception) {
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -638,6 +669,11 @@ class TrackService : Service() {
             try {
                 Track.enqueue(this, fx)
                 Track.flush(this)
+                if (Track.queued(this) > 0) {
+                    // nem ment el: ébren tartva 30 mp, 1,5 és 3 perc múlva újra
+                    acquireWake(200_000L)
+                    flushSoon(30_000L); flushSoon(90_000L); flushSoon(180_000L)
+                }
                 getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification())
             } finally {
                 handler.post {
@@ -660,6 +696,8 @@ class TrackService : Service() {
         instance = null
         btCallback?.let { try { getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(it) } catch (e: Exception) {} }
         btCallback = null
+        flushCallback?.let { try { getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(it) } catch (e: Exception) {} }
+        flushCallback = null
         handler.removeCallbacksAndMessages(null)
         try {
             lm?.removeUpdates(netListener)

@@ -171,7 +171,7 @@ class EnsView(ctx: Context) : View(ctx) {
         if (days.isEmpty()) return
         val w = width.toFloat()
         val padL = 34f * d
-        val padR = 30f * d
+        val padR = 44f * d
         val top = 18f * d
         val tempBot = chartH - 70f * d
         val precTop = chartH - 58f * d
@@ -507,9 +507,20 @@ class Hour36View(ctx: Context) : View(ctx) {
         cv.drawPath(pPath, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * d; color = 0x99C39BFF.toInt() })
         lab.textAlign = Paint.Align.LEFT
         lab.color = 0xFFC39BFF.toInt()
-        cv.drawText(Math.round(pHi).toString(), w - padR + 3f * d, py(pHi) + 10f * d, lab)
-        cv.drawText(Math.round(pLo).toString(), w - padR + 3f * d, py(pLo) - 2f * d, lab)
-        cv.drawText("hPa", w - padR + 3f * d, (py(pHi) + py(pLo)) / 2f, lab)
+        // jobb oldali skála: 4 osztás, teljes értékkel
+        for (k in 0..3) {
+            val v = pLo + (pHi - pLo) * k / 3.0
+            cv.drawText(Math.round(v).toString(), w - padR + 4f * d, py(v) + 4f * d, lab)
+        }
+        lab.textSize = 10f * d
+        cv.drawText("hPa", w - padR + 4f * d, top - 10f * d, lab)
+        lab.textSize = 11f * d
+        // értékek a görbén 6 óránként
+        val pv = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFC39BFF.toInt(); textSize = 10.5f * d; typeface = bold; textAlign = Paint.Align.CENTER }
+        for (i in 0 until n step 6) {
+            cv.drawCircle(x(i), py(hours[i].p), 2.5f * d, pv)
+            cv.drawText(Math.round(hours[i].p).toString(), x(i), py(hours[i].p) + 13f * d, pv)
+        }
         lab.color = 0xFF9AA4B2.toInt()
         // frontok jelölése (időjárási térkép jelei: háromszög = hideg, félkör = meleg)
         for (fr in fronts) {
