@@ -370,6 +370,8 @@ class TrackService : Service() {
 
     private var btCallback: android.net.ConnectivityManager.NetworkCallback? = null
     private var flushCallback: android.net.ConnectivityManager.NetworkCallback? = null
+    private var wifiJoinCallback: android.net.ConnectivityManager.NetworkCallback? = null
+    private var lastWifiJoinSend = 0L
 
     /** Ha a küldés nem sikerült (alvó telefonnál a hálózat késve ébred), pár percen belül újrapróbálja. */
     private fun flushSoon(ms: Long) {
@@ -399,6 +401,22 @@ class TrackService : Service() {
         }
         lm = getSystemService(LocationManager::class.java)
         sensors = getSystemService(SensorManager::class.java)
+        try {
+            // Wi-Fi-re csatlakozáskor azonnali jel: így egy ismert helyen a csatlakozás elég az érkezéshez
+            val wcb = object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) {
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastWifiJoinSend < 5 * 60_000L) return
+                    lastWifiJoinSend = now
+                    handler.postDelayed({ if (Track.enabled(this@TrackService)) due(force = true) }, 4_000L)
+                }
+            }
+            getSystemService(android.net.ConnectivityManager::class.java).registerNetworkCallback(
+                android.net.NetworkRequest.Builder().addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI).build(), wcb
+            )
+            wifiJoinCallback = wcb
+        } catch (e: Exception) {
+        }
         try {
             // amint újra van (nem tiltott) hálózat, a sorban álló pozíciók azonnal mennek
             val cb = object : android.net.ConnectivityManager.NetworkCallback() {
@@ -692,6 +710,8 @@ class TrackService : Service() {
         btCallback = null
         flushCallback?.let { try { getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(it) } catch (e: Exception) {} }
         flushCallback = null
+        wifiJoinCallback?.let { try { getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(it) } catch (e: Exception) {} }
+        wifiJoinCallback = null
         handler.removeCallbacksAndMessages(null)
         try {
             lm?.removeUpdates(netListener)
@@ -770,21 +790,41 @@ class TrackBoot : BroadcastReceiver() {
 
 /** A környező Wi-Fi hálózatok (csatlakozás nélkül): a bot ezekből tanulja meg az ismert helyeket. */
 object WifiScan {
-    /** A legerősebb 10 hálózat a 10 percnél frissebb keresésből: "bssid|dBm|név,..." */
+    private fun clean(s: String?) = (s ?: "").removeSurrounding("\"").replace(Regex("[,|;\"\\\\]"), "_").take(32)
+
+    /** A csatlakoztatott Wi-Fi BSSID-je (kisbetűs), vagy null. */
     @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    fun connected(c: Context): String? = try {
+        val info = c.applicationContext.getSystemService(android.net.wifi.WifiManager::class.java).connectionInfo
+        val b = info?.bssid?.lowercase()
+        if (b == null || b == "02:00:00:00:00:00" || b == "00:00:00:00:00:00" || info.networkId == -1) null else b
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * A legerősebb 10 hálózat a 10 percnél frissebb keresésből: "bssid|dBm|név[|c],..."
+     * A csatlakoztatott hálózat mindig benne van, "c" jelöléssel (ha csatlakozik, ott van).
+     */
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
     fun recent(c: Context): String = try {
         val wm = c.applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
         val now = SystemClock.elapsedRealtime() * 1000L
-        wm.scanResults
+        val conn = connected(c)
+        val items = wm.scanResults
             .filter { now - it.timestamp < 10 * 60_000_000L && !it.BSSID.isNullOrBlank() }
             .sortedByDescending { it.level }
             .distinctBy { it.BSSID.lowercase() }
             .take(10)
-            .joinToString(",") {
-                @Suppress("DEPRECATION")
-                val name = (it.SSID ?: "").replace(Regex("[,|;\"\\\\]"), "_").take(32)
-                it.BSSID.lowercase() + "|" + it.level + "|" + name
-            }
+            .map { it.BSSID.lowercase() + "|" + it.level + "|" + clean(it.SSID) + (if (it.BSSID.lowercase() == conn) "|c" else "") }
+            .toMutableList()
+        if (conn != null && items.none { it.startsWith("$conn|") }) {
+            val info = wm.connectionInfo
+            items.add(0, conn + "|" + info.rssi + "|" + clean(info.ssid) + "|c")
+        }
+        items.joinToString(",")
     } catch (e: Exception) {
         ""
     }
